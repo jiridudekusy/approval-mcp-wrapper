@@ -3,8 +3,8 @@
   "source": {
     "repository": "jiridudekusy/approval-mcp-wrapper",
     "file": "apps/web/src/styles.css",
-    "revision": "39d9556ba82beea79e33b4b1c018b99e3490d326",
-    "sha256": "24318e097718aef3f33c76909610c8eb63feedc0809ba5aaa50ba90d92363e35"
+    "revision": "73be09d4192897c7c424330e0318b77be5404221",
+    "sha256": "7fbfb961512af2aa017cef1b8d1d1f81f74e8ddd9cb92dd8e64e8b84d30f1d9a"
   },
   "themes": {
     "light": {
