@@ -7,7 +7,8 @@
 // The wrapper image ships this script as `approval-mcp-setup`, so a project can run
 //   docker exec -i <container> approval-mcp-setup < .approval-mcp.json
 // without installing anything. `--file -` (the default there) reads standard input.
-import { readFile } from 'node:fs/promises';
+import { readFile, open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { authorizeSetup, openBrowser } from './setup-oauth.mjs';
@@ -36,11 +37,11 @@ function isRedirectError(error) {
 }
 
 function resolveRef(ref, env) {
-  const value = env[ref.env];
+  const value = Object.hasOwn(env, ref.env) ? env[ref.env] : undefined;
   return value === undefined || value === '' ? undefined : `${ref.prefix ?? ''}${value}`;
 }
 
-export function buildRequest(text, env) {
+export function buildRequest(text, env, fileContents = {}) {
   let file;
   try {
     file = JSON.parse(text);
@@ -68,6 +69,31 @@ export function buildRequest(text, env) {
     const resolved = {};
     const fields = [];
     let missing = false;
+    if (item.transport === 'stdio') {
+      if (Object.keys(credentials).some((key) => key !== 'env' && key !== 'files')) throw new Error('stdio credentials accept only env and files');
+      for (const kind of ['env', 'files']) {
+        if (credentials[kind] === undefined) continue;
+        if (typeof credentials[kind] !== 'object' || credentials[kind] === null || Array.isArray(credentials[kind])) throw new Error(`stdio credentials.${kind} must be an object`);
+        const values = {};
+        for (const [name, raw] of Object.entries(credentials[kind])) {
+          if (kind === 'files' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name)) throw new Error('Invalid configuration file name');
+          fields.push(`${kind === 'files' ? 'file' : 'env'}:${name}`);
+          let value;
+          if (kind === 'files' && typeof raw === 'object' && raw !== null && Object.hasOwn(raw, 'fileEnv')) {
+            if (typeof raw.fileEnv !== 'string' || Object.keys(raw).length !== 1) throw new Error('file sources require { "fileEnv": "PATH_VARIABLE" }');
+            value = fileContents[JSON.stringify([index, name])];
+          } else value = resolveRef(credentialRef(raw, `upstreams[${index}].credentials.${kind}.${name}`), env);
+          if (value === undefined) missing = true;
+          else Object.defineProperty(values, name, { value, enumerable: true });
+        }
+        if (Object.keys(values).length > 0) resolved[kind] = values;
+      }
+      if (missing || Object.keys(resolved).length === 0) {
+        awaitingCredentials.push(String(rest.alias));
+        return { ...rest, credentialsRequired: true, ...(fields.length === 0 ? {} : { credentialFields: fields }) };
+      }
+      return { ...rest, credentials: resolved };
+    }
     if (credentials.authorization !== undefined) {
       fields.push('Authorization');
       const value = resolveRef(credentialRef(credentials.authorization, `upstreams[${index}].credentials.authorization`), env);
@@ -100,6 +126,39 @@ export function buildRequest(text, env) {
   };
 }
 
+/** Local paths come from operator environment, never from a workspace-controlled literal. */
+export async function buildRequestFromSources(text, env, readSecretFile = async (path) => {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error('Configuration source is not a regular file');
+    const bytes = Buffer.alloc(256 * 1024 + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const read = await handle.read(bytes, length, bytes.length - length, length);
+      if (read.bytesRead === 0) break;
+      length += read.bytesRead;
+    }
+    if (length > 256 * 1024) throw new Error('Configuration source is too large');
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+  } finally { await handle.close(); }
+}) {
+  // Validate references and the destination restrictions before reading any local file.
+  buildRequest(text, env);
+  const declaration = JSON.parse(text);
+  const contents = {};
+  for (const [index, item] of declaration.upstreams.entries()) {
+    if (item.transport !== 'stdio') continue;
+    for (const [name, ref] of Object.entries(item.credentials?.files ?? {})) {
+      if (typeof ref !== 'object' || ref === null || typeof ref.fileEnv !== 'string') continue;
+      const path = Object.hasOwn(env, ref.fileEnv) ? env[ref.fileEnv] : undefined;
+      if (!path) continue;
+      try { contents[JSON.stringify([index, name])] = await readSecretFile(path); }
+      catch { throw new Error('Cannot read a referenced configuration file; check its environment reference, UTF-8 encoding and 256 KiB limit'); }
+    }
+  }
+  return buildRequest(text, env, contents);
+}
+
 /** Reads the declaration from a file, or from standard input when `path` is `-`. */
 export async function readDeclarationText(path, { stdin = process.stdin, readText = (file) => readFile(file, 'utf8') } = {}) {
   if (path !== '-') return readText(path);
@@ -129,7 +188,7 @@ export async function runSetup({
 }) {
   let request;
   try {
-    request = buildRequest(await readText(file), env);
+    request = await buildRequestFromSources(await readText(file), env);
   } catch (error) {
     log(`${PREFIX} ${error instanceof Error ? error.message : 'cannot read the declaration file'}`);
     return 1;
@@ -148,7 +207,7 @@ export async function runSetup({
     }
   }
   const authorization = { authorization: `Bearer ${token}` };
-  const declaredUrl = new Map(request.body.upstreams.map((item) => [item.alias, item.url]));
+  const declaredUrl = new Map(request.body.upstreams.map((item) => [item.alias, item.transport === 'stdio' ? 'stdio' : item.url]));
   // One deadline bounds everything, including a server that accepts the
   // connection but never answers.
   const remaining = () => Math.max(0, deadline - now());

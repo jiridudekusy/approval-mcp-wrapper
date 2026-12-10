@@ -66,7 +66,7 @@ describe('OAuth authorization code and PKCE', () => {
     const resource = `${origin}/api/setup`;
     const id = await f.oauth.request({ clientId: f.client.id, redirectUri, resource, scope: 'setup:submit',
       responseType: 'code', codeChallenge: challenge, codeChallengeMethod: 'S256' });
-    const code = new URL(await f.oauth.approve(id, '', 30 * 24 * 3600, 'admin')).searchParams.get('code')!;
+    const code = new URL(await f.oauth.approve(id, '', 365 * 24 * 3600, 'admin')).searchParams.get('code')!;
     const token = await f.oauth.exchangeCode({ code, clientId: f.client.id, redirectUri, resource, codeVerifier: verifier });
     expect(token.expires_in).toBe(1800);
     const owner = f.oauth.authenticate(token.access_token, origin, 'setup:submit')!;
@@ -325,16 +325,36 @@ describe('OAuth authorization code and PKCE', () => {
     await state.close();
   });
 
-  it('stores an administrator-chosen label and limits the grant to thirty days', async () => {
+  it.each([
+    [30, '2026-11-20T12:00:00.000Z'],
+    [365, '2027-10-21T12:00:00.000Z'],
+  ])('stores an administrator-chosen label for a %i-day grant', async (days, expiresAt) => {
     const { state, oauth, profile, requestId } = await fixture();
-    await expect(oauth.approve(requestId, profile.id, 30 * 86400 + 1, 'admin', 'Work sandbox'))
+    await expect(oauth.approve(requestId, profile.id, 365 * 86400 + 1, 'admin', 'Work sandbox'))
       .rejects.toMatchObject({ code: 'invalid_grant_lifetime' });
     await expect(oauth.approve(requestId, profile.id, 3600, 'admin', '  '))
       .rejects.toMatchObject({ code: 'invalid_agent_label' });
-    await oauth.approve(requestId, profile.id, 30 * 86400, 'admin', '  Work sandbox  ');
+    await oauth.approve(requestId, profile.id, days * 86400, 'admin', '  Work sandbox  ');
     const agent = Object.values(state.read((snapshot) => snapshot.clientTokens))[0] as { label: string; expiresAt: string };
     expect(agent.label).toBe('Work sandbox');
-    expect(agent.expiresAt).toBe('2026-11-20T12:00:00.000Z');
+    expect(agent.expiresAt).toBe(expiresAt);
     await state.close();
+  });
+
+  it('refreshes year-long access without extending the approved expiry', async () => {
+    const f = await fixture();
+    const yearSeconds = 365 * 86400;
+    const initial = await authorize(f, yearSeconds);
+    expect(initial.expires_in).toBe(900);
+    f.advance((yearSeconds - 60) * 1000);
+    const renewed = await f.oauth.refresh({ refreshToken: initial.refresh_token!, clientId: f.client.id,
+      resource: `${origin}/mcp` });
+    expect(renewed.expires_in).toBe(60);
+    expect(f.oauth.authenticate(renewed.access_token)).toBeDefined();
+    f.advance(60_000);
+    expect(f.oauth.authenticate(renewed.access_token)).toBeUndefined();
+    await expect(f.oauth.refresh({ refreshToken: renewed.refresh_token!, clientId: f.client.id,
+      resource: `${origin}/mcp` })).rejects.toMatchObject({ code: 'invalid_grant' });
+    await f.state.close();
   });
 });

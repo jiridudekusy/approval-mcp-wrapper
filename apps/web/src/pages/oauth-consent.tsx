@@ -117,6 +117,7 @@ export function OAuthConsent({ requestId, csrfToken }: { requestId: string; csrf
             <option value={604800}>{t('oauth.week')}</option>
             <option value={1209600}>{t('oauth.twoWeeks')}</option>
             <option value={2592000}>{t('oauth.month')}</option>
+            <option value={31536000}>{t('oauth.year')}</option>
           </select>
         </label>
         <div className="oauth-expiry"><Icon name="clock" size={19} /><div><strong>{t('oauth.expiresAt')}</strong><span>{formatDate(new Date(now + lifetimeSeconds * 1000))}</span><small>{t('oauth.expiresHint')}</small></div></div>

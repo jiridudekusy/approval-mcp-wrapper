@@ -1,0 +1,32 @@
+{
+  "source": "project-atlas-workspace",
+  "upstreams": [
+    {
+      "alias": "jira",
+      "url": "https://jira-mcp.example.invalid/mcp",
+      "displayName": "Jira (work)",
+      "description": "Project Atlas issue tracking",
+      "metadata": {
+        "account": "work",
+        "project": "Atlas"
+      },
+      "credentials": {
+        "authorization": {
+          "env": "JIRA_MCP_TOKEN",
+          "prefix": "Bearer "
+        }
+      }
+    },
+    {
+      "alias": "work_mail",
+      "url": "https://mail-mcp.example.invalid/mcp",
+      "displayName": "Work email",
+      "credentials": {
+        "authorization": {
+          "env": "MAIL_MCP_TOKEN",
+          "prefix": "Bearer "
+        }
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 
 import { api } from '../api/client.js';
 import { useI18n } from '../i18n/i18n.js';
+import { UpstreamStdioFields, stdioPayload, type StdioDraft } from './upstream-stdio-fields.js';
 import {
   metadataRecord,
   UpstreamMetadataEditor,
@@ -28,34 +29,41 @@ export function UpstreamForm({
   const [authorization, setAuthorization] = useState('');
   const [privateNetwork, setPrivateNetwork] = useState(false);
   const [pluginPin, setPluginPin] = useState('');
+  const [transport, setTransport] = useState<'http' | 'stdio'>('http');
+  const [stdio, setStdio] = useState<StdioDraft>({ command: '', args: '[]', cwd: '', env: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const upstream = await api<{ id: string }>(
-      '/api/admin/upstreams',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          alias,
-          ...(displayName.trim() === '' ? {} : { displayName }),
-          ...(description.trim() === '' ? {} : { description }),
-          ...(metadata.length === 0 ? {} : { metadata: metadataRecord(metadata) }),
-          url,
-          allowPrivateNetwork: privateNetwork,
-          ...(pluginPin === ''
-            ? {}
-            : {
-                pluginId: pluginPin.slice(0, pluginPin.lastIndexOf('@')),
-                pluginVersion: pluginPin.slice(pluginPin.lastIndexOf('@') + 1),
-              }),
-          ...(authorization === ''
-            ? {}
-            : { credentials: { authorization } }),
-        }),
-      },
-      csrfToken,
-    );
-    onCreated(upstream);
+    setBusy(true);
+    setError(false);
+    try {
+      const upstream = await api<{ id: string }>(
+        '/api/admin/upstreams',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            alias,
+            ...(displayName.trim() === '' ? {} : { displayName }),
+            ...(description.trim() === '' ? {} : { description }),
+            ...(metadata.length === 0 ? {} : { metadata: metadataRecord(metadata) }),
+            ...(transport === 'stdio' ? stdioPayload(stdio) : {
+              transport, url, allowPrivateNetwork: privateNetwork,
+              ...(authorization === '' ? {} : { credentials: { authorization } }),
+            }),
+            ...(pluginPin === ''
+              ? {}
+              : {
+                  pluginId: pluginPin.slice(0, pluginPin.lastIndexOf('@')),
+                  pluginVersion: pluginPin.slice(pluginPin.lastIndexOf('@') + 1),
+                }),
+          }),
+        },
+        csrfToken,
+      );
+      onCreated(upstream);
+    } catch { setError(true); } finally { setBusy(false); }
   }
 
   return (
@@ -77,18 +85,24 @@ export function UpstreamForm({
           <input required pattern="[a-z0-9_-]+" value={alias} onChange={(event) => setAlias(event.target.value)} />
         </label>
         <label className="field field-wide">
+          <span>{t('upstreams.transport')}</span>
+          <select value={transport} onChange={(event) => setTransport(event.target.value as 'http' | 'stdio')}>
+            <option value="http">Streamable HTTP</option><option value="stdio">stdio</option>
+          </select>
+        </label>
+        {transport === 'stdio' ? <UpstreamStdioFields value={stdio} onChange={setStdio} /> : <label className="field field-wide">
           <span>{t('upstreams.url')}</span>
           <input required type="url" placeholder="https://mcp.example.com/mcp" value={url} onChange={(event) => setUrl(event.target.value)} />
-        </label>
+        </label>}
         <label className="field field-wide">
           <span>{t('upstreams.description')}</span>
           <textarea maxLength={1000} rows={3} placeholder={t('upstreams.descriptionPlaceholder')} value={description} onChange={(event) => setDescription(event.target.value)} />
         </label>
         <UpstreamMetadataEditor rows={metadata} onChange={setMetadata} />
-        <label className="field field-wide">
+        {transport === 'http' && <label className="field field-wide">
           <span>{t('upstreams.credentials')}</span>
           <input type="password" autoComplete="off" value={authorization} onChange={(event) => setAuthorization(event.target.value)} />
-        </label>
+        </label>}
         <label className="field field-wide">
           <span>{t('upstreams.plugin')}</span>
           <select value={pluginPin} onChange={(event) => setPluginPin(event.target.value)}>
@@ -102,16 +116,17 @@ export function UpstreamForm({
           <small>{t('upstreams.pluginHint')}</small>
         </label>
       </div>
-      <div className="form-options">
+      {transport === 'http' && <div className="form-options">
         <label className="check-row">
           <input type="checkbox" checked={privateNetwork} onChange={(event) => setPrivateNetwork(event.target.checked)} />
           <span><strong>{t('upstreams.private')}</strong><small>{t('upstreams.privateHint')}</small></span>
         </label>
         {privateNetwork && <p className="warning" role="note">{t('upstreams.privateWarning')}</p>}
-      </div>
+      </div>}
+      {error && <p className="catalog-error" role="alert">{t('upstreams.connectionSaveFailed')}</p>}
       <div className="form-actions">
         <button className="secondary-button" type="button" onClick={onCancel}>{t('common.cancel')}</button>
-        <button className="primary" type="submit">{t('common.add')}</button>
+        <button className="primary" type="submit" disabled={busy}>{busy ? t('common.loading') : t('common.add')}</button>
       </div>
     </form>
   );

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 
 import { api } from '../api/client.js';
 import { useI18n } from '../i18n/i18n.js';
+import { UpstreamStdioFields, stdioPayload, type StdioDraft } from './upstream-stdio-fields.js';
 import {
   metadataRecord,
   metadataRows,
@@ -16,6 +17,9 @@ export interface ManagedUpstream {
   description?: string;
   metadata?: Record<string, string>;
   url: string;
+  transport?: 'http' | 'stdio';
+  stdio?: { command: string; args: string[]; cwd?: string };
+  configFiles?: { name: string; size: number; updatedAt: string }[];
   allowPrivateNetwork: boolean;
   credentialsConfigured: boolean;
   version: number;
@@ -62,6 +66,12 @@ export function UpstreamEditForm({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const isStdio = upstream.transport === 'stdio';
+  const [stdio, setStdio] = useState<StdioDraft>({
+    command: upstream.stdio?.command ?? '', args: JSON.stringify(upstream.stdio?.args ?? [], null, 2),
+    cwd: upstream.stdio?.cwd ?? '', env: '',
+    files: upstream.configFiles?.map((file) => ({ ...file, content: '', existing: true })) ?? [],
+  });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -78,17 +88,16 @@ export function UpstreamEditForm({
             displayName: displayName.trim() === '' ? null : displayName,
             description: description.trim() === '' ? null : description,
             metadata: metadataRecord(metadata),
-            url,
-            allowPrivateNetwork: privateNetwork,
+            ...(isStdio ? stdioPayload({ ...stdio, env: removeCredential ? '{}' : stdio.env }) : { url, allowPrivateNetwork: privateNetwork }),
             ...(pluginPin === ''
               ? { pluginId: null, pluginVersion: null }
               : {
                   pluginId: pluginPin.slice(0, pluginPin.lastIndexOf('@')),
                   pluginVersion: pluginPin.slice(pluginPin.lastIndexOf('@') + 1),
                 }),
-            ...(removeCredential
+            ...(removeCredential && !isStdio
               ? { credentials: null }
-              : authorization === ''
+              : authorization === '' || isStdio
                 ? {}
                 : { credentials: { authorization } }),
           }),
@@ -131,7 +140,7 @@ export function UpstreamEditForm({
             onChange={(event) => setAlias(event.target.value)}
           />
         </label>
-        <label className="field field-wide">
+        {isStdio ? <UpstreamStdioFields value={stdio} onChange={setStdio} replacing disabledSecrets={removeCredential} /> : <label className="field field-wide">
           <span>{t('upstreams.url')}</span>
           <input
             required
@@ -139,7 +148,7 @@ export function UpstreamEditForm({
             value={url}
             onChange={(event) => setUrl(event.target.value)}
           />
-        </label>
+        </label>}
         <label className="field field-wide">
           <span>{t('upstreams.description')}</span>
           <textarea
@@ -151,7 +160,7 @@ export function UpstreamEditForm({
           />
         </label>
         <UpstreamMetadataEditor rows={metadata} onChange={setMetadata} />
-        <label className="field field-wide">
+        {!isStdio && <label className="field field-wide">
           <span>{t('upstreams.replaceCredential')}</span>
           <input
             type="password"
@@ -160,7 +169,7 @@ export function UpstreamEditForm({
             value={authorization}
             onChange={(event) => setAuthorization(event.target.value)}
           />
-        </label>
+        </label>}
         <label className="field field-wide">
           <span>{t('upstreams.plugin')}</span>
           <select value={pluginPin} onChange={(event) => setPluginPin(event.target.value)}>
@@ -179,14 +188,14 @@ export function UpstreamEditForm({
         </label>
       </div>
       <div className="form-options">
-        <label className="check-row">
+        {!isStdio && <label className="check-row">
           <input
             type="checkbox"
             checked={privateNetwork}
             onChange={(event) => setPrivateNetwork(event.target.checked)}
           />
           <span><strong>{t('upstreams.private')}</strong><small>{t('upstreams.privateHint')}</small></span>
-        </label>
+        </label>}
         {upstream.credentialsConfigured && (
           <label className="check-row destructive-option">
             <input
@@ -194,11 +203,11 @@ export function UpstreamEditForm({
               checked={removeCredential}
               onChange={(event) => setRemoveCredential(event.target.checked)}
             />
-            <span><strong>{t('upstreams.removeCredential')}</strong><small>{t('upstreams.removeCredentialHint')}</small></span>
+            <span><strong>{t(isStdio ? 'upstreams.removeEnvironment' : 'upstreams.removeCredential')}</strong><small>{t(isStdio ? 'upstreams.removeEnvironmentHint' : 'upstreams.removeCredentialHint')}</small></span>
           </label>
         )}
       </div>
-      {error && <p className="catalog-error">{t('upstreams.saveFailed')}</p>}
+      {error && <p className="catalog-error" role="alert">{t('upstreams.connectionSaveFailed')}</p>}
       <div className="form-actions">
         <button className="secondary-button" type="button" onClick={onCancel}>{t('common.cancel')}</button>
         <button className="primary compact" type="submit" disabled={busy}>

@@ -37,13 +37,22 @@ export interface Upstream extends VersionedRecord {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
+  /** Missing transport on older records means HTTP. URL is empty for stdio. */
+  transport?: 'http' | 'stdio';
   url: string;
+  stdio?: StdioUpstreamConfig;
   credentials?: EncryptedCredentialEnvelope;
   pluginId?: string;
   pluginVersion?: string;
   allowPrivateNetwork: boolean;
   /** Source name of the declarative setup request that last created or changed this upstream. */
   managedBy?: string;
+}
+
+export interface StdioUpstreamConfig {
+  command: string;
+  args: string[];
+  cwd?: string;
 }
 
 export interface ClientTokenRecord extends VersionedRecord {

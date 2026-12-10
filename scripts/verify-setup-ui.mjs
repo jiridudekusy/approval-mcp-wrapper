@@ -1,6 +1,6 @@
 // Isolated OAuth + real MCP + real WebAuthn fixture. Never touches deployment data.
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -139,10 +139,58 @@ try {
   const stored = Object.values(state.read((current) => current.upstreams))[0];
   assert.deepEqual(vault.decrypt(stored.id, stored.credentials), { headers: { 'X-API-Key': 'fixture-only-key' } });
   assert.equal(calls, 0);
+  // Verify a separate stdio setup, including browser-entered file content and real subprocess discovery.
+  const stdioSubmission = await setup.submit({ source: 'Local Kubernetes-style setup', upstreams: [{
+    alias: 'stdio_files', transport: 'stdio',
+    stdio: { command: process.execPath, args: [resolve('packages/upstream/test-fixtures/stdio-server.mjs'), 'modern'] },
+    credentialFields: ['file:kubeconfig'], credentialsRequired: true,
+  }] }, { id: 'stdio-ui-requester', label: 'stdio test' });
+  assert.equal(stdioSubmission.status, 'pending');
+  await page.goto(`${origin}/setup/requests/${stdioSubmission.requestId}`);
+  await page.getByRole('heading', { name: 'Review upstream changes', exact: true }).waitFor();
+  await page.getByLabel(/^file:kubeconfig/).fill('stdio-ui-config-secret\n');
+  const testStdio = page.getByRole('button', { name: 'Test MCP connections', exact: true });
+  await expect(testStdio).toBeDisabled();
+  await page.getByRole('checkbox', { name: /^I trust these programs/ }).check();
+  await testStdio.click();
+  await page.getByRole('status').filter({ hasText: 'MCP connection and authentication verified' }).waitFor();
+  await page.screenshot({ path: join(output, 'setup-stdio-files.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Confirm with passkey', exact: true }).click();
+  await page.getByText('Changes applied. You can close this page.', { exact: true }).waitFor();
+  const stdioStored = Object.values(state.read((current) => current.upstreams)).find((item) => item.alias === 'stdio_files');
+  assert.equal(vault.decrypt(stdioStored.id, stdioStored.credentials).files.kubeconfig, 'stdio-ui-config-secret\n');
+  assert.equal(JSON.stringify(stdioStored).includes('stdio-ui-config-secret'), false);
+  // Ordinary MCP consent offers a year without changing the short-lived setup flow.
+  const yearlyRedirect = `${origin}/yearly-test-callback`;
+  await context.route(`${yearlyRedirect}?*`, (route) => route.fulfill({ contentType: 'text/plain', body: 'Test callback received' }));
+  const yearlyClient = await oauth.registerClient('Yearly MCP client', [yearlyRedirect]);
+  const yearlyVerifier = 'y'.repeat(43);
+  const yearlyRequest = await oauth.request({ clientId: yearlyClient.id, redirectUri: yearlyRedirect,
+    resource: `${origin}/mcp`, responseType: 'code', codeChallengeMethod: 'S256',
+    codeChallenge: createHash('sha256').update(yearlyVerifier).digest('base64url') });
+  await page.goto(`${origin}/oauth/consent/${yearlyRequest}`);
+  const duration = page.getByRole('combobox', { name: 'Access expires after', exact: true });
+  await expect(duration).toHaveValue('3600');
+  await duration.selectOption({ label: '1 year (365 days)' });
+  await expect(duration).toHaveValue('31536000');
+  await page.screenshot({ path: join(output, 'oauth-year.png'), fullPage: true });
+  const yearlyResponse = page.waitForResponse((response) => response.url().endsWith(`/api/oauth/requests/${yearlyRequest}/approve`));
+  const yearStart = Date.now();
+  await page.getByRole('button', { name: 'Confirm with passkey', exact: true }).click();
+  const approvedYear = await yearlyResponse;
+  assert.equal(approvedYear.status(), 200);
+  assert.equal(approvedYear.request().postDataJSON().lifetimeSeconds, 31536000);
+  await page.waitForURL((url) => url.pathname === '/yearly-test-callback');
+  const yearlyToken = await oauth.exchangeCode({ code: new URL(page.url()).searchParams.get('code'),
+    clientId: yearlyClient.id, redirectUri: yearlyRedirect, resource: `${origin}/mcp`, codeVerifier: yearlyVerifier });
+  assert.equal(yearlyToken.expires_in, 900, 'A year-long grant must still use short-lived access tokens');
+  const yearlyAgent = state.read((current) => current.clientTokens[oauth.authenticate(yearlyToken.access_token)]);
+  const approvedLifetime = Date.parse(yearlyAgent.expiresAt) - yearStart;
+  assert.ok(approvedLifetime >= 31536000 * 1000 && approvedLifetime < 31536000 * 1000 + 15_000);
   assert.ok(signatures >= 2, 'OAuth and setup must verify actual WebAuthn signatures');
   assert.ok(logs.every((line) => !line.includes('fixture-only-key') && !line.includes('amcpoa_')));
   assert.deepEqual(errors, []);
-  console.log(`Setup verified: real OAuth/PKCE callback, WebAuthn consent, authenticated MCP discovery, secret-change invalidation, encrypted save, desktop/mobile. Screenshots: ${output}`);
+  console.log(`Setup verified: real OAuth/PKCE callback, year-long MCP consent, WebAuthn consent, authenticated MCP discovery, secret-change invalidation, encrypted save, desktop/mobile. Screenshots: ${output}`);
 } catch (error) {
   if (page && !page.isClosed()) {
     await page.screenshot({ path: join(output, 'setup-failure.png'), fullPage: true }).catch(() => {});

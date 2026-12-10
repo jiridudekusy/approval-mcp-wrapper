@@ -12,6 +12,10 @@ import type {
 export interface UpstreamCredentials {
   authorization?: string;
   headers?: Record<string, string>;
+  /** Subprocess environment overrides; never included in public upstream data. */
+  env?: Record<string, string> | undefined;
+  files?: Record<string, string> | undefined;
+  fileUpdatedAt?: Record<string, string> | undefined;
 }
 
 function authenticatedData(upstreamId: UpstreamId): Buffer {

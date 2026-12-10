@@ -19,6 +19,8 @@ import {
   buildTokenCatalog,
   type CatalogSourceTool,
   createMcpHttpHandler,
+  McpTaskService,
+  McpSkillGateway,
   evaluateToolInspection,
   PolicyCallCoordinator,
   StateStoreApprovalRepository,
@@ -504,6 +506,9 @@ const mcpGateway = new TokenScopedGateway({
   catalogFor,
 });
 const mcpHandler = createMcpHttpHandler({
+  tasks: await McpTaskService.create(stateStore),
+  skills: new McpSkillGateway(upstreams, async (token) => (await catalogFor(token, false))
+    .filter((tool) => tool.upstreamId !== SELF_UPSTREAM_ID)),
   allowedOrigins: config.oauthOrigins,
   originForHost: (host) => oauth.originForHost(host),
   resourceMetadataUrl: (origin) => origin === undefined

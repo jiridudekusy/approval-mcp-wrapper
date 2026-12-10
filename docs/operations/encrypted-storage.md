@@ -176,6 +176,12 @@ sizes and public credential metadata are not hidden. A malicious trusted
 plugin, compromised running server, browser, process dumps/swap, or rollback
 of an entire formerly valid disk image is outside this protection.
 
+The supplied image starts Node with `--disable-sigusr1`, preventing Docker
+SIGUSR1 from enabling the inspector on the running process. This narrows one
+path to the in-memory key; an operator with Docker control can still replace
+the image or inspect the unlocked process by other means. Keep Docker control
+away from agents that must not access the unlocked vault.
+
 If `APPROVAL_MCP_MASTER_KEY` remains in an environment/secret manager, it is an
 intentional alternate unlock method and defeats the requirement for manual
 passkey unlock. Restart without it to require a passkey. Changing it is not

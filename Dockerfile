@@ -37,4 +37,4 @@ RUN mkdir /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 EXPOSE 3000
-CMD ["node", "apps/server/dist/main.js"]
+CMD ["node", "--disable-sigusr1", "apps/server/dist/main.js"]

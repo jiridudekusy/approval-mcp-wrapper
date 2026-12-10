@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { Upstream } from '@approval-mcp/contracts';
+import type { Upstream, StdioUpstreamConfig } from '@approval-mcp/contracts';
 import type { UpstreamCredentials } from '@approval-mcp/upstream';
 
 import type { SetupDeclaration, SetupUpstreamDeclaration } from './setup-declaration.js';
@@ -9,11 +9,13 @@ import { SetupError } from './setup-error.js';
 export type SetupAction = 'create' | 'update' | 'unchanged';
 export type SetupField =
   | 'url' | 'allowPrivateNetwork' | 'displayName' | 'description'
-  | 'metadata' | 'credentials';
+  | 'metadata' | 'credentials' | 'stdio';
 export type CredentialPlan = 'none' | 'provided' | 'keep' | 'required' | 'remove';
 
 export interface DesiredUpstream {
   url: string;
+  transport?: 'stdio';
+  stdio?: StdioUpstreamConfig;
   allowPrivateNetwork: boolean;
   displayName?: string;
   description?: string;
@@ -29,6 +31,7 @@ export interface SetupPlanItem {
   desired: DesiredUpstream;
   credentials: CredentialPlan;
   credentialFields?: string[];
+  configFiles?: { name: string; status: 'provided' | 'keep' | 'required' | 'remove' }[];
 }
 
 export interface SetupPlan {
@@ -63,6 +66,7 @@ function desiredFor(
   const metadata = item.metadata ?? existing?.metadata;
   return {
     url: item.url,
+    ...(item.transport === 'stdio' ? { transport: 'stdio', stdio: item.stdio! } : {}),
     allowPrivateNetwork: item.allowPrivateNetwork ?? existing?.allowPrivateNetwork ?? false,
     ...(displayName === undefined ? {} : { displayName }),
     ...(description === undefined ? {} : { description }),
@@ -77,7 +81,8 @@ function credentialPlan(
 ): CredentialPlan {
   if (item.credentials !== undefined) {
     return !urlChanged && stored !== undefined &&
-      canonicalJson(stored) === canonicalJson(item.credentials)
+      canonicalJson(item.transport === 'stdio' ? normalizedStdioCredentials(stored) : stored) ===
+        canonicalJson(item.transport === 'stdio' ? normalizedStdioCredentials(item.credentials) : item.credentials)
       ? 'keep'
       : 'provided';
   }
@@ -92,22 +97,26 @@ function planItem(item: SetupUpstreamDeclaration, context: SetupPlanContext): Se
   const matches = context.upstreams.filter((upstream) => upstream.alias === item.alias);
   if (matches.length > 1) throw new SetupError('setup.alias_ambiguous', 409);
   const existing = matches[0];
+  if (existing !== undefined && (existing.transport ?? 'http') !== (item.transport ?? 'http')) throw new SetupError('setup.transport_conflict', 409);
   const desired = desiredFor(item, existing);
 
   if (existing === undefined) {
     const credentials = credentialPlan(item, undefined, false);
-    const changes: SetupField[] = ['url', 'allowPrivateNetwork'];
+    const changes: SetupField[] = item.transport === 'stdio' ? ['stdio'] : ['url', 'allowPrivateNetwork'];
     if (desired.displayName !== undefined) changes.push('displayName');
     if (desired.description !== undefined) changes.push('description');
     if (desired.metadata !== undefined) changes.push('metadata');
     if (credentials !== 'none') changes.push('credentials');
     return { alias: item.alias, action: 'create', changes, desired, credentials,
+      ...(item.transport === 'stdio' ? { configFiles: filePlan(item, undefined, credentials) } : {}),
       ...(item.credentialFields === undefined ? {} : { credentialFields: item.credentialFields }) };
   }
 
   const changes: SetupField[] = [];
-  const urlChanged = existing.url !== desired.url;
-  if (urlChanged) changes.push('url');
+  const stdioChanged = item.transport === 'stdio' && canonicalJson(existing.stdio) !== canonicalJson(desired.stdio);
+  const urlChanged = existing.url !== desired.url || stdioChanged;
+  if (stdioChanged) changes.push('stdio');
+  else if (urlChanged) changes.push('url');
   if (existing.allowPrivateNetwork !== desired.allowPrivateNetwork) changes.push('allowPrivateNetwork');
   if (existing.displayName !== desired.displayName) changes.push('displayName');
   if (existing.description !== desired.description) changes.push('description');
@@ -115,7 +124,10 @@ function planItem(item: SetupUpstreamDeclaration, context: SetupPlanContext): Se
     changes.push('metadata');
   }
   const stored = existing.credentials === undefined ? undefined : context.readCredentials(existing);
-  const credentials = credentialPlan(item, stored, urlChanged);
+  let credentials = credentialPlan(item, stored === undefined ? undefined : withoutFileDates(stored), urlChanged);
+  if (stdioChanged && stored !== undefined && item.credentials === undefined) credentials = 'required';
+  if (item.transport === 'stdio' && item.credentials === undefined && (item.credentialFields ?? []).some((field) => !stdioCredentialFields(stored).includes(field))) credentials = 'required';
+  const credentialFields = item.credentialFields ?? (item.transport === 'stdio' && credentials === 'required' ? stdioCredentialFields(stored) : undefined);
   if (credentials === 'provided' || credentials === 'required' || credentials === 'remove') {
     changes.push('credentials');
   }
@@ -127,8 +139,24 @@ function planItem(item: SetupUpstreamDeclaration, context: SetupPlanContext): Se
     changes,
     desired,
     credentials,
-    ...(item.credentialFields === undefined ? {} : { credentialFields: item.credentialFields }),
+    ...(item.transport === 'stdio' ? { configFiles: filePlan({ ...item, ...(credentialFields === undefined ? {} : { credentialFields }) }, stored, credentials) } : {}),
+    ...(credentialFields === undefined ? {} : { credentialFields }),
   };
+}
+
+export function stdioCredentialFields(value?: UpstreamCredentials): string[] {
+  return [...Object.keys(value?.env ?? {}).map((key) => `env:${key}`), ...Object.keys(value?.files ?? {}).map((key) => `file:${key}`)];
+}
+function withoutFileDates({ fileUpdatedAt: _dates, ...value }: UpstreamCredentials): UpstreamCredentials { return value; }
+function normalizedStdioCredentials(value: UpstreamCredentials): UpstreamCredentials {
+  return { ...(Object.keys(value.env ?? {}).length === 0 ? {} : { env: value.env }),
+    ...(Object.keys(value.files ?? {}).length === 0 ? {} : { files: value.files }) };
+}
+function filePlan(item: SetupUpstreamDeclaration, stored: UpstreamCredentials | undefined, credential: CredentialPlan): NonNullable<SetupPlanItem['configFiles']> {
+  const requested = new Set([...Object.keys(item.credentials?.files ?? {}), ...(item.credentialFields ?? []).filter((field) => field.startsWith('file:')).map((field) => field.slice(5))]);
+  const names = new Set([...requested, ...Object.keys(stored?.files ?? {})]);
+  return [...names].sort().map((name) => ({ name, status: credential === 'keep' ? 'keep' :
+    credential === 'remove' ? 'remove' : requested.has(name) ? (item.credentials?.files?.[name] === undefined ? 'required' : 'provided') : 'remove' }));
 }
 
 export function computeSetupPlan(

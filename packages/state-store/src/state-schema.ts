@@ -23,6 +23,7 @@ export const CONFIG_COLLECTION_NAMES = [
   'oauthCodes',
   'oauthGrants',
   'oauthTokens',
+  'mcpTasks',
 ] as const;
 
 export type ConfigCollectionName = (typeof CONFIG_COLLECTION_NAMES)[number];
@@ -50,6 +51,7 @@ export interface ConfigState {
   oauthCodes: ConfigCollection;
   oauthGrants: ConfigCollection;
   oauthTokens: ConfigCollection;
+  mcpTasks: ConfigCollection;
 }
 
 export type StateOperation =
@@ -96,6 +98,7 @@ export const configStateSchema = z.object({
   oauthCodes: jsonRecordSchema.default({}),
   oauthGrants: jsonRecordSchema.default({}),
   oauthTokens: jsonRecordSchema.default({}),
+  mcpTasks: jsonRecordSchema.default({}),
 });
 
 const stateOperationSchema = z.discriminatedUnion('type', [
@@ -143,6 +146,7 @@ export function createEmptyConfigState(): ConfigState {
     oauthCodes: {},
     oauthGrants: {},
     oauthTokens: {},
+    mcpTasks: {},
   };
 }
 

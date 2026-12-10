@@ -22,6 +22,7 @@ import {
 } from '@approval-mcp/policy';
 import type { PluginCallDescription } from '@approval-mcp/plugin-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { TaskInputHandler } from '@approval-mcp/upstream';
 
 import { AtMostOnceExecutionRegistry } from './pending-call-registry.js';
 
@@ -30,6 +31,7 @@ export interface AuthorizedToolCall {
   upstreamId: UpstreamId;
   toolName: string;
   arguments: Record<string, unknown>;
+  taskInput?: TaskInputHandler;
 }
 
 export interface CallCoordinator {
@@ -54,6 +56,7 @@ interface CoordinatorUpstream {
     arguments?: Record<string, unknown>;
     signal?: AbortSignal;
     timeoutMs?: number;
+    taskInput?: TaskInputHandler;
   }): Promise<unknown>;
 }
 
@@ -225,6 +228,12 @@ export class PolicyCallCoordinator implements CallCoordinator {
       await this.#terminal(input, callId, 'denied', startedAt, 'token.revoked');
       throw new PolicyDeniedError('token.revoked');
     }
+    // A task cancellation may race the human decision. Never start a new
+    // side effect after cancellation was already observed.
+    if (signal.aborted) {
+      await this.#terminal(input, callId, 'abandoned', startedAt, 'call.disconnected');
+      signal.throwIfAborted();
+    }
     this.#execution.authorize(callId);
     return this.#execution.execute(callId, async () => {
       await this.#append(input, callId, 'upstream.started');
@@ -235,6 +244,7 @@ export class PolicyCallCoordinator implements CallCoordinator {
           toolName: input.toolName,
           arguments: input.arguments,
           signal,
+          ...(input.taskInput === undefined ? {} : { taskInput: input.taskInput }),
           timeoutMs: this.#options.toolCallTimeoutMs?.(input) ??
             DEFAULT_TOOL_CALL_TIMEOUT_SECONDS * 1_000,
         })) as CallToolResult;

@@ -1,0 +1,25 @@
+  create    jira  https://jira-mcp.example.invalid/mcp
+  create    work_mail  https://mail-mcp.example.invalid/mcp
+approval-mcp-setup: the approval page asks for the Authorization value of "work_mail" when it needs one
+approval-mcp-setup: approve the changes at http://localhost:40915/setup/requests/9aab4715-ddc0-4e11-9cf6-6d72efe6d2fc
+approval-mcp-setup: changes applied
+
+---
+
+  unchanged jira  https://jira-mcp.example.invalid/mcp
+  unchanged work_mail  https://mail-mcp.example.invalid/mcp
+approval-mcp-setup: upstreams are up to date
+
+---
+
+  update    jira  https://jira-mcp-v2.example.invalid/mcp
+approval-mcp-setup: the approval page asks for the Authorization value of "jira" when it needs one
+approval-mcp-setup: approve the changes at http://localhost:40915/setup/requests/cf6c87b0-c1c1-4125-909d-5536556a2b9c
+approval-mcp-setup: changes applied
+
+---
+
+  update    jira  https://unwanted.example.invalid/mcp
+approval-mcp-setup: the approval page asks for the Authorization value of "jira" when it needs one
+approval-mcp-setup: approve the changes at http://localhost:40915/setup/requests/a52f0d6d-b771-42a6-8310-c142d04075a4
+approval-mcp-setup: the request was denied

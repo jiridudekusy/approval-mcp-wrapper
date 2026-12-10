@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { Icon } from '../components/icon.js';
 import { LanguageSwitch } from '../components/language-switch.js';
+import { readConfigurationFile } from '../components/upstream-config-files.js';
 import {
   approvalCredentials,
   credentialInputs,
@@ -37,6 +38,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
   const [error, setError] = useState(false);
   const [verification, setVerification] = useState<Verification>();
   const [now, setNow] = useState(() => Date.now());
+  const [trustProcesses, setTrustProcesses] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -44,6 +46,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
     setError(false);
     setEntered({});
     setVerification(undefined);
+    setTrustProcesses(false);
     void api<SetupRequestView>(`/api/setup/requests/${encodeURIComponent(requestId)}`)
       .then((result) => { if (active) setRequest(result); })
       .catch(() => { if (active) setError(true); });
@@ -57,6 +60,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
 
   const credentials = request === undefined ? undefined : approvalCredentials(request.items, entered);
   const verified = verification?.verificationId !== undefined && verification.expiresAt !== undefined && Date.parse(verification.expiresAt) > now;
+  const needsProcessTrust = request?.items.some((item) => item.desired.transport === 'stdio' && item.action !== 'unchanged') ?? false;
 
   async function verify() {
     if (request === undefined || credentials === undefined) return;
@@ -65,7 +69,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
     setVerification(undefined);
     try {
       setVerification(await api<Verification>(`/api/setup/requests/${encodeURIComponent(requestId)}/verify`, {
-        method: 'POST', body: JSON.stringify({ planDigest: request.planDigest, credentials }),
+        method: 'POST', body: JSON.stringify({ planDigest: request.planDigest, credentials, ...(needsProcessTrust ? { allowProcessExecution: trustProcesses } : {}) }),
       }, csrfToken));
       setNow(Date.now());
     } catch { setError(true); }
@@ -74,6 +78,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
 
   function display(field: SetupValueField, value: SetupDisplayValue) {
     if (typeof value === 'boolean') return <span>{t(value ? 'setup.yes' : 'setup.no')}</span>;
+    if (field === 'stdio') return <pre className="setup-program">{value}</pre>;
     return field === 'displayName' || field === 'description' ? <span>{value}</span> : <code>{value}</code>;
   }
 
@@ -159,10 +164,14 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
                     </dd>
                   </div>)}
                   <dt>{t('setup.field.credentials')}</dt><dd>{t(`setup.credentials.${item.credentials}` as MessageKey)}</dd>
+                  {item.configFiles?.map((file) => <div key={file.name} style={{ display: 'contents' }}><dt>{t('upstreams.configFiles')}</dt><dd><code>{file.name}</code> · {t(`setup.credentials.${file.status}` as MessageKey)}</dd></div>)}
                 </dl>
                 {warnsAboutPrivateNetwork(item) && <p className="oauth-warning"><Icon name="alert" size={18} /><span>{t('setup.privateNetwork')}</span></p>}
-                {credentialInputs(item).map((field) => <label className="oauth-field" key={field}>{field}{item.credentials === 'none' ? ` (${t('setup.optionalCredential')})` : ''}
-                  <input type="password" autoComplete="off" spellCheck={false} disabled={busy} value={enteredValue(entered, credentialInputKey(item.alias, field))} onChange={(event) => {
+                {credentialInputs(item).map((field) => <div key={field}><label className="oauth-field">{field}{item.credentials === 'none' ? ` (${t('setup.optionalCredential')})` : ''}
+                  {field.startsWith('file:') && item.desired.transport === 'stdio' ? <textarea rows={5} autoComplete="off" spellCheck={false} disabled={busy}
+                    value={enteredValue(entered, credentialInputKey(item.alias, field))} onChange={(event) => {
+                      setVerification(undefined); setEntered((previous) => ({ ...previous, [credentialInputKey(item.alias, field)]: event.target.value }));
+                    }} /> : <input type="password" autoComplete="off" spellCheck={false} disabled={busy} value={enteredValue(entered, credentialInputKey(item.alias, field))} onChange={(event) => {
                     const value = event.target.value;
                     setVerification(undefined);
                     setEntered((previous) => {
@@ -170,9 +179,19 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
                       Object.defineProperty(next, credentialInputKey(item.alias, field), { value, enumerable: true, writable: true, configurable: true });
                       return next;
                     });
+                  }} />}
+                  <small>{t(item.desired.transport === 'stdio' ? 'upstreams.configFilesHint' : field.toLowerCase() === 'authorization' ? 'setup.credentialHint' : 'setup.customCredentialHint')}</small>
+                </label>{field.startsWith('file:') && item.desired.transport === 'stdio' && <label className="oauth-field">{t('upstreams.uploadConfigFile')}: {field.slice(5)}
+                  <input type="file" disabled={busy} onChange={(event) => {
+                    const input = event.currentTarget;
+                    const file = input.files?.[0];
+                    if (file === undefined) return;
+                    input.setCustomValidity('');
+                    void readConfigurationFile(file).then((content) => {
+                      setVerification(undefined); setEntered((previous) => ({ ...previous, [credentialInputKey(item.alias, field)]: content }));
+                    }).catch(() => { input.setCustomValidity(t('upstreams.configFileInvalid')); input.reportValidity(); });
                   }} />
-                  <small>{t(field.toLowerCase() === 'authorization' ? 'setup.credentialHint' : 'setup.customCredentialHint')}</small>
-                </label>)}
+                </label>}</div>)}
                 {verification?.results.filter((result) => result.alias === item.alias).map((result) => <p key={result.alias} role="status" className={result.status === 'error' ? 'oauth-error' : 'setup-probe-ok'}>
                   {result.status === 'ok' && <Icon name="shield-check" size={18} />}
                   {result.status === 'ok' ? `${t('setup.connectionOk')} · ${result.toolCount} ${t('setup.toolCount')}` : t(`setup.probe.${result.code ?? 'connection_failed'}`)}
@@ -182,7 +201,8 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
             {request.items.some((item) => item.action === 'create') && <p className="oauth-warning"><Icon name="info" size={18} /><span>{t('setup.toolsHidden')}</span></p>}
             <section className="setup-verification" aria-label={t('setup.verifyTitle')}>
             <div className="oauth-form-heading"><h2>{t('setup.verifyTitle')}</h2><p>{t('setup.verifyHint')}</p></div>
-            <button type="button" className="secondary-button" disabled={busy || credentials === undefined} onClick={() => void verify()}>{t(busy ? 'setup.checking' : 'setup.verify')}</button>
+            {needsProcessTrust && <label className="check-row"><input type="checkbox" checked={trustProcesses} onChange={(event) => { setTrustProcesses(event.target.checked); setVerification(undefined); }} /><span>{t('setup.trustProcesses')}</span></label>}
+            <button type="button" className="secondary-button" disabled={busy || credentials === undefined || (needsProcessTrust && !trustProcesses)} onClick={() => void verify()}>{t(busy ? 'setup.checking' : 'setup.verify')}</button>
             {verification && <p className="oauth-intro">{t('setup.checkedAt')}: {formatDate(new Date(verification.checkedAt))}{verification.verificationId && !verified ? ` · ${t('setup.verificationExpired')}` : ''}</p>}
             </section>
             {error && <p className="oauth-error" role="alert">{t('setup.failed')}</p>}

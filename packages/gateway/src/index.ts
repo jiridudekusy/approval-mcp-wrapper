@@ -2,6 +2,8 @@ export * from './call-coordinator.js';
 export * from './approval-orchestrator.js';
 export * from './catalog.js';
 export * from './mcp-server.js';
+export * from './mcp-tasks.js';
+export * from './mcp-skills.js';
 export * from './pending-call-registry.js';
 export * from './state-store-token-repository.js';
 export * from './state-store-approval-repository.js';

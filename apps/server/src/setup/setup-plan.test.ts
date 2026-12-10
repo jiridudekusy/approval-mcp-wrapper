@@ -33,6 +33,20 @@ function plan(item: Record<string, unknown>, ctx: SetupPlanContext) {
 }
 
 describe('computeSetupPlan', () => {
+  it('re-prompts for stdio credentials on executable changes and treats empty env sets idempotently', () => {
+    const stored = { env: { TOKEN: 'private' }, files: { kubeconfig: 'secret' }, fileUpdatedAt: { kubeconfig: '2026-12-01T00:00:00.000Z' } };
+    const existing = upstream({ transport: 'stdio', url: '', stdio: { command: 'node', args: [] }, credentials: envelope });
+    const changed = plan({ alias: 'jira', transport: 'stdio', stdio: { command: 'other', args: [] } }, context([existing], stored));
+    expect(changed.items[0]).toMatchObject({ credentials: 'required', credentialFields: ['env:TOKEN', 'file:kubeconfig'], configFiles: [{ name: 'kubeconfig', status: 'required' }] });
+    expect(JSON.stringify(changed)).not.toContain('private');
+    const same = plan({ alias: 'jira', transport: 'stdio', stdio: existing.stdio, credentials: { env: {}, files: { kubeconfig: 'secret' } } }, context([existing], { files: stored.files, fileUpdatedAt: stored.fileUpdatedAt }));
+    expect(same.items[0]?.action).toBe('unchanged');
+  });
+  it('does not repurpose an existing stdio alias from an HTTP workspace declaration', () => {
+    expect(() => plan({ alias: 'jira', url: 'https://jira.example.com/mcp' }, context([
+      upstream({ transport: 'stdio', url: '', stdio: { command: 'node', args: [] } }),
+    ]))).toThrow('setup.transport_conflict');
+  });
   it('plans a create with provided credentials', () => {
     const result = plan({ alias: 'jira', url: 'https://jira.example.com/mcp', credentials: { authorization: 'Bearer a' } }, context([]));
     expect(result.items).toEqual([{

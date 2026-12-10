@@ -1,5 +1,7 @@
 import { isValidUpstreamAlias } from '@approval-mcp/gateway';
 import type { UpstreamCredentials } from '@approval-mcp/upstream';
+import type { StdioUpstreamConfig } from '@approval-mcp/contracts';
+import { stdioConfigSchema, stdioCredentialsSchema, configFileNameSchema } from '@approval-mcp/upstream';
 
 import {
   invalidInput,
@@ -25,11 +27,14 @@ const UPSTREAM_KEYS = new Set([
   'alias', 'url', 'allowPrivateNetwork', 'displayName', 'description', 'metadata',
   'credentialsRequired', 'credentials',
   'credentialFields',
+  'transport', 'stdio',
 ]);
 
 export interface SetupUpstreamDeclaration {
   alias: string;
   url: string;
+  transport?: 'stdio';
+  stdio?: StdioUpstreamConfig;
   allowPrivateNetwork?: boolean;
   displayName?: string;
   description?: string;
@@ -66,19 +71,31 @@ function credentialValue(value: unknown): string {
 }
 
 /** Public field names only; values are collected in the authenticated browser. */
-export function parseCredentialFields(value: unknown): string[] | undefined {
+export function parseCredentialFields(value: unknown, stdio = false): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CREDENTIAL_HEADERS) invalid();
   const fields = value.map((name: unknown) => {
+    if (stdio) {
+      if (typeof name !== 'string') invalid();
+      if (name.startsWith('file:') && configFileNameSchema.safeParse(name.slice(5)).success) return name;
+      if (/^env:[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) && !name.slice(4).startsWith('APPROVAL_MCP_') &&
+        !['constructor', '__proto__', 'prototype'].includes(name.slice(4))) return name;
+      invalid();
+    }
     if (typeof name !== 'string' || !HEADER_NAME_PATTERN.test(name) ||
       (name.toLowerCase() !== 'authorization' && FORBIDDEN_HEADER_NAMES.has(name.toLowerCase()))) invalid();
     return name.toLowerCase() === 'authorization' ? 'Authorization' : name;
   });
-  if (new Set(fields.map((name) => name.toLowerCase())).size !== fields.length) invalid();
+  if (new Set(fields.map((name) => stdio ? name : name.toLowerCase())).size !== fields.length) invalid();
   return fields;
 }
 
-export function parseCredentials(value: unknown): UpstreamCredentials {
+export function parseCredentials(value: unknown, stdio = false): UpstreamCredentials {
+  if (stdio) {
+    const parsed = stdioCredentialsSchema.omit({ fileUpdatedAt: true }).safeParse(value);
+    if (!parsed.success) invalid();
+    return parsed.data as UpstreamCredentials;
+  }
   const { authorization, headers, ...rest } = plainObject(value);
   if (Object.keys(rest).length > 0) invalid();
   const result: UpstreamCredentials = {};
@@ -141,14 +158,20 @@ function parseUpstream(value: unknown): SetupUpstreamDeclaration {
     invalid();
   }
   const allowPrivateNetwork = optionalBoolean(input['allowPrivateNetwork']);
+  const isStdio = input['transport'] === 'stdio';
+  if (input['transport'] !== undefined && input['transport'] !== 'http' && !isStdio) invalid();
+  const stdio = isStdio ? stdioConfigSchema.safeParse(input['stdio']) : undefined;
+  if (isStdio ? !stdio?.success || input['url'] !== undefined || allowPrivateNetwork === true : input['stdio'] !== undefined) invalid();
   const credentialsRequired = optionalBoolean(input['credentialsRequired']) ?? false;
   const credentials = input['credentials'] === undefined
     ? undefined
-    : parseCredentials(input['credentials']);
-  const credentialFields = parseCredentialFields(input['credentialFields']);
+    : parseCredentials(input['credentials'], isStdio);
+  const credentialFields = parseCredentialFields(input['credentialFields'], isStdio);
+  if (isStdio && credentialsRequired && credentials === undefined && credentialFields === undefined) invalid();
   return {
     alias,
-    url: upstreamUrl(input['url']),
+    url: isStdio ? '' : upstreamUrl(input['url']),
+    ...(isStdio && stdio?.success ? { transport: 'stdio' as const, stdio: stdio.data } : {}),
     ...(allowPrivateNetwork === undefined ? {} : { allowPrivateNetwork }),
     ...(displayName === undefined ? {} : { displayName }),
     ...(description === undefined ? {} : { description }),

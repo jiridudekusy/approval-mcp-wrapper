@@ -8,6 +8,7 @@ import type {
 } from '@approval-mcp/contracts';
 import type { ConfigState, ConfigStateStore, StateOperation } from '@approval-mcp/state-store';
 import type { CredentialVault, UpstreamCredentials } from '@approval-mcp/upstream';
+import { mergeStdioCredentials } from '@approval-mcp/upstream';
 
 import {
   parseCredentials,
@@ -25,6 +26,7 @@ import {
   type SetupAction,
   type SetupPlan,
   type SetupPlanItem,
+  stdioCredentialFields,
 } from './setup-plan.js';
 
 export const SETUP_REQUEST_LIFETIME_MS = 15 * 60_000;
@@ -148,6 +150,7 @@ function buildUpstream(input: {
     id: input.id,
     alias: input.alias,
     url: desired.url,
+    ...(desired.transport === 'stdio' ? { transport: 'stdio', stdio: desired.stdio! } : {}),
     allowPrivateNetwork: desired.allowPrivateNetwork,
     ...(desired.displayName === undefined ? {} : { displayName: desired.displayName }),
     ...(desired.description === undefined ? {} : { description: desired.description }),
@@ -335,9 +338,10 @@ export class SetupService {
       const item = plan.items.find((candidate) => candidate.alias === alias);
       if (item === undefined || !(item.credentials === 'required' ||
         (item.credentials === 'none' && item.action !== 'unchanged'))) throw new SetupError('setup.credentials_unexpected');
-      const parsed = parseCredentials(credentials);
-      const actual = [ ...(parsed.authorization === undefined ? [] : ['authorization']), ...Object.keys(parsed.headers ?? {}).map((key) => key.toLowerCase()) ].sort();
-      const expected = (item.credentialFields ?? ['Authorization']).map((key) => key.toLowerCase()).sort();
+      const isStdio = item.desired.transport === 'stdio';
+      const parsed = parseCredentials(credentials, isStdio);
+      const actual = isStdio ? stdioCredentialFields(parsed).sort() : [ ...(parsed.authorization === undefined ? [] : ['authorization']), ...Object.keys(parsed.headers ?? {}).map((key) => key.toLowerCase()) ].sort();
+      const expected = (item.credentialFields ?? (isStdio ? [] : ['Authorization'])).map((key) => isStdio ? key : key.toLowerCase()).sort();
       if (canonicalJson(actual) !== canonicalJson(expected)) throw new SetupError('setup.credentials_missing');
       entered.set(alias, parsed);
     }
@@ -348,9 +352,11 @@ export class SetupService {
   }
 
   /** Explicit admin-triggered network access. Never runs inside the configuration write queue. */
-  async verify(id: string, input: { planDigest: unknown; credentials?: unknown }) {
+  async verify(id: string, input: { planDigest: unknown; credentials?: unknown; allowProcessExecution?: unknown }) {
     const request = this.#pending(id);
     if (input.planDigest !== approvalDigest(request)) throw new SetupError('setup.plan_mismatch', 409);
+    if (request.plan.items.some((item) => item.desired.transport === 'stdio' && item.action !== 'unchanged') && input.allowProcessExecution !== true)
+      throw new SetupError('setup.execution_confirmation_required', 400);
     const entered = this.#enteredCredentials(request.plan, input.credentials);
     // Snapshot the plan AND the credentials together, before any await. A later
     // edit must never send newly stored credentials to this plan's old address.
@@ -363,7 +369,9 @@ export class SetupService {
           ? this.#options.credentialVault.decrypt(stored.id, stored.credentials)
           : item.credentials === 'provided' ? declared?.credentials : entered.get(item.alias);
         return { alias: item.alias, input: {
-          url: new URL(item.desired.url), allowPrivateNetwork: item.desired.allowPrivateNetwork,
+          ...(item.desired.transport === 'stdio'
+            ? { transport: 'stdio' as const, stdio: item.desired.stdio! }
+            : { url: new URL(item.desired.url), allowPrivateNetwork: item.desired.allowPrivateNetwork }),
           ...(credentials === undefined ? {} : { credentials }),
         } };
       });
@@ -423,7 +431,7 @@ export class SetupService {
         ? base?.credentials
         : plaintext === undefined
           ? undefined
-          : vault.encrypt(upstreamId, plaintext);
+          : vault.encrypt(upstreamId, item.desired.transport === 'stdio' ? mergeStdioCredentials(undefined, plaintext, now) ?? {} : plaintext);
       const upstream = buildUpstream({
         id: upstreamId,
         alias: item.alias,

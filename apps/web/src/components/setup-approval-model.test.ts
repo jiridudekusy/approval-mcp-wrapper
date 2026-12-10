@@ -22,6 +22,15 @@ function item(overrides: Partial<SetupPlanItem>): SetupPlanItem {
 }
 
 describe('setup approval model', () => {
+  it('keeps stdio env names case-sensitive and file bytes unchanged', () => {
+    const plan = item({ alias: 'local', credentials: 'required', credentialFields: ['env:Token', 'env:TOKEN', 'file:kubeconfig'],
+      desired: { url: '', allowPrivateNetwork: false, transport: 'stdio', stdio: { command: 'node', args: ['{{file:kubeconfig}}'] } } });
+    expect(approvalCredentials([plan], {
+      [credentialInputKey('local', 'env:Token')]: 'lower', [credentialInputKey('local', 'env:TOKEN')]: 'upper',
+      [credentialInputKey('local', 'file:kubeconfig')]: '  secret\n',
+    })).toEqual({ local: { env: { Token: 'lower', TOKEN: 'upper' }, files: { kubeconfig: '  secret\n' } } });
+    expect(valueRows(plan).map((row) => row.field)).toEqual(['stdio']);
+  });
   it('collects all named secret fields without including empty optional credentials', () => {
     const plan = item({ credentials: 'required', credentialFields: ['Authorization', 'X-API-Key'] });
     expect(approvalCredentials([plan], { jira: 'Bearer x' })).toBeUndefined();

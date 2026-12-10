@@ -1,0 +1,19 @@
+{
+  "source": "kubernetes-workspace",
+  "upstreams": [
+    {
+      "alias": "kubernetes_work",
+      "transport": "stdio",
+      "stdio": {
+        "command": "/usr/local/bin/kubernetes-mcp-server",
+        "args": ["--config", "{{file:config.toml}}"]
+      },
+      "credentials": {
+        "files": {
+          "config.toml": { "fileEnv": "K8S_MCP_CONFIG_PATH" },
+          "kubeconfig": { "fileEnv": "K8S_KUBECONFIG_PATH" }
+        }
+      }
+    }
+  ]
+}

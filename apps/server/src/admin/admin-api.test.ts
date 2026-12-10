@@ -89,6 +89,104 @@ async function fixture(options?: {
 }
 
 describe('admin API', () => {
+  it('encrypts write-only configuration files and preserves them across env changes', async () => {
+    const { app, authHeaders, store } = await fixture();
+    const created = await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders, payload: {
+      alias: 'files', transport: 'stdio', stdio: { command: 'node', args: ['{{file:config.json}}'] },
+      credentials: { env: { TOKEN: 'env-value' }, files: { 'config.json': '{"secret":"configuration-secret"}\n' } },
+    } });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().id;
+    expect(created.json().configFiles).toEqual([{ name: 'config.json', size: 34, updatedAt: expect.any(String) }]);
+    expect(created.body).not.toContain('configuration-secret');
+    expect(JSON.stringify(store.read((state) => state.upstreams[id]))).not.toContain('configuration-secret');
+    const vault = new CredentialVault(Buffer.alloc(32, 7));
+    const stored = () => store.read((state) => state.upstreams[id]) as any;
+    const before = vault.decrypt(id, stored().credentials);
+    const edited = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 1, credentials: { env: { TOKEN: 'new-env' } } } });
+    expect(edited.statusCode).toBe(200);
+    expect(vault.decrypt(id, stored().credentials).files).toEqual(before.files);
+    const cleared = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 2, credentials: null } });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().configFiles).toEqual(created.json().configFiles);
+    const removed = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 3, credentials: { files: { 'config.json': null } } } });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json().configFiles).toEqual([]);
+  });
+  it('creates, edits and removes stdio upstreams without returning environment secrets', async () => {
+    let changes = 0;
+    const { app, authHeaders, store } = await fixture({ onUpstreamsChanged: async () => { changes += 1; } });
+    const payload = { alias: 'stdio_sample', transport: 'stdio', stdio: { command: 'node', args: ['/opt/mcp/server.mjs'] },
+      credentials: { env: { API_TOKEN: 'never-return-this' } } };
+    const created = await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders, payload });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ transport: 'stdio', url: '', allowPrivateNetwork: false,
+      stdio: payload.stdio, credentialsConfigured: true });
+    expect(created.body).not.toContain('never-return-this');
+    const id = created.json().id;
+    const record = () => store.read((state) => state.upstreams[id]) as any;
+    const envelope = record().credentials;
+    const vault = new CredentialVault(Buffer.alloc(32, 7));
+    expect(vault.decrypt(id, envelope)).toEqual(payload.credentials);
+    expect(JSON.stringify(record())).not.toContain('never-return-this');
+    const listed = await app.inject({ method: 'GET', url: '/api/admin/upstreams', headers: authHeaders });
+    expect(listed.body).not.toContain('never-return-this');
+    expect(listed.body).not.toContain('API_TOKEN');
+    const edited = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 1, displayName: 'Local server', stdio: { command: 'node', args: ['/opt/mcp/new.mjs'] } } });
+    expect(edited.statusCode).toBe(200);
+    expect(record().credentials).toEqual(envelope);
+    const stale = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 1, credentials: null } });
+    expect(stale.statusCode).toBe(409);
+    const replacement = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 2, credentials: { env: { OTHER_TOKEN: 'replacement' } } } });
+    expect(replacement.statusCode).toBe(200);
+    expect(vault.decrypt(id, record().credentials)).toEqual({ env: { OTHER_TOKEN: 'replacement' } });
+    const cleared = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 3, credentials: null } });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().credentialsConfigured).toBe(false);
+    const deleted = await app.inject({ method: 'DELETE', url: `/api/admin/upstreams/${id}`, headers: authHeaders,
+      payload: { version: 4 } });
+    expect(deleted.statusCode).toBe(204);
+    expect(record()).toBeUndefined();
+    expect(changes).toBe(5);
+  });
+
+  it('rejects invalid stdio definitions and mixed transports without changing configuration', async () => {
+    const { app, authHeaders, store } = await fixture();
+    const base = { alias: 'bad_stdio', transport: 'stdio', stdio: { command: 'node', args: [] } };
+    for (const patch of [
+      { transport: 'exec' }, { transport: null }, { stdio: { command: '' } }, { stdio: null },
+      { stdio: { command: 'node', args: 'not-an-array' } }, { stdio: { command: 'node', cwd: 'relative/path' } },
+      { stdio: { command: 'node', env: { TOKEN: 'plaintext-in-wrong-field' } } },
+      { credentials: null }, { credentials: { authorization: 'HTTP-only' } },
+      { credentials: { env: { 'INVALID=KEY': 'bad' } } },
+      { credentials: { env: { APPROVAL_MCP_MASTER_KEY: 'reserved' } } },
+      { credentials: { env: { TOKEN: 123 } } }, { stdio: { command: 'node', args: ['nul\0'] } },
+      { url: 'https://mixed.example/mcp' }, { allowPrivateNetwork: true },
+    ]) {
+      const reply = await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders, payload: { ...base, ...patch } });
+      expect(reply.statusCode, JSON.stringify(patch)).toBe(400);
+    }
+    expect(store.read((state) => Object.keys(state.upstreams))).toEqual([]);
+  });
+
+  it('requires an authenticated administrator with CSRF and rejects changing transport in place', async () => {
+    const { app, authHeaders } = await fixture();
+    const payload = { alias: 'local', transport: 'stdio', stdio: { command: 'node', args: [] } };
+    expect((await app.inject({ method: 'POST', url: '/api/admin/upstreams', payload })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/upstreams', payload, headers: { cookie: authHeaders.cookie } })).statusCode).toBe(403);
+    const created = await app.inject({ method: 'POST', url: '/api/admin/upstreams', payload, headers: authHeaders });
+    const changed = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${created.json().id}`, headers: authHeaders,
+      payload: { version: 1, transport: 'http', url: 'https://example.com/mcp', allowPrivateNetwork: false } });
+    expect(changed.statusCode).toBe(400);
+  });
+
   it('keeps an existing disabled plugin pin editable but rejects new assignments to unavailable versions', async () => {
     let plugins = [{ id: 'email', version: '1.0.0', normalizationVersion: 2 }];
     const { app, authHeaders } = await fixture({ getPlugins: () => plugins });

@@ -7,7 +7,7 @@ import type { SessionService } from '../session-store.js';
 import { SetupError } from './setup-error.js';
 import type { SetupRequester, SetupService } from './setup-service.js';
 
-const MAX_SETUP_BODY_BYTES = 64 * 1024;
+const MAX_SETUP_BODY_BYTES = 1024 * 1024;
 
 /** Maps errors raised by Fastify itself (body parsing, limits) to setup error codes. */
 function frameworkError(error: unknown): SetupError {
@@ -94,8 +94,8 @@ export async function registerSetupRoutes(
 
     scope.post('/api/setup/requests/:id/verify', { bodyLimit: MAX_SETUP_BODY_BYTES }, async (request, reply) => {
       if (!await authorizeAdmin(request, reply, options.sessions, true)) return reply;
-      const body = (request.body ?? {}) as { planDigest?: unknown; credentials?: unknown };
-      return setup.verify(requestId(request), { planDigest: body.planDigest, credentials: body.credentials });
+      const body = (request.body ?? {}) as { planDigest?: unknown; credentials?: unknown; allowProcessExecution?: unknown };
+      return setup.verify(requestId(request), { planDigest: body.planDigest, credentials: body.credentials, allowProcessExecution: body.allowProcessExecution });
     });
 
     scope.post('/api/setup/requests/:id/approve', { bodyLimit: MAX_SETUP_BODY_BYTES }, async (request, reply) => {

@@ -1,0 +1,46 @@
+{
+  "revision": "b0ed40340ed8744954c4ae56577e51af7f493431",
+  "chapters": [
+    {
+      "seconds": 1,
+      "title": "Workspace setup. Reviewed by you."
+    },
+    {
+      "seconds": 10,
+      "title": "01 / Create a setup client token"
+    },
+    {
+      "seconds": 24,
+      "title": "02 / Declare what the workspace needs"
+    },
+    {
+      "seconds": 48,
+      "title": "03 / Submit — nothing changes yet"
+    },
+    {
+      "seconds": 58,
+      "title": "04 / Review and confirm with a passkey"
+    },
+    {
+      "seconds": 90,
+      "title": "05 / Safe to run at every workspace start"
+    },
+    {
+      "seconds": 98,
+      "title": "06 / Updates get another review"
+    },
+    {
+      "seconds": 121,
+      "title": "07 / You can say no"
+    },
+    {
+      "seconds": 133,
+      "title": "08 / Connection is not tool permission"
+    },
+    {
+      "seconds": 148,
+      "title": "Ready for your workspace init hook"
+    }
+  ],
+  "note": "Approximate chapter offsets include initial throwaway passkey enrollment. Silent English captions; no external MCP calls."
+}

@@ -13,6 +13,12 @@ both modes. Upstream connections use automatic negotiation: they try the modern
 discovery flow first and fall back to the legacy lifecycle when the upstream is
 not modern-capable.
 
+Upstreams may use Streamable HTTP or [stdio](stdio-upstreams.md). The public
+gateway remains HTTP: the wrapper launches and owns stdio subprocesses on the
+server, so remote MCP clients do not need to launch those programs themselves.
+Modern Tasks and Skills use the same connection in either transport; legacy
+stdio servers continue through the ordinary initialization lifecycle.
+
 ## Browser-based OAuth sign-in
 
 New clients can connect to the public `https://<your-host>/mcp` URL without a
@@ -88,14 +94,102 @@ bound to that origin. MCP OAuth clients generally require HTTPS for any
 non-loopback token endpoint, including a private network IP; see the
 [deployment settings](deployment.md) before connecting from a sandbox.
 
-The approval wait remains a normal blocking `tools/call` response. MCP Tasks are
-not advertised. In protocol 2026-07-28, Tasks moved to the experimental
-`io.modelcontextprotocol/tasks` extension, and no production TypeScript
-extension package is currently published. The existing approval coordinator is
-kept independent from the transport so a standard Tasks adapter can be added
-when the official extension surface is available. Until then, advertising a
-private look-alike would create incompatible clients and is intentionally
-avoided.
+## Tasks
+
+Modern discovery advertises `io.modelcontextprotocol/tasks`. A modern client
+that includes that extension in its per-request
+`_meta.io.modelcontextprotocol/clientCapabilities.extensions` receives a durable
+`resultType: "task"` handle from `tools/call`. Clients without that capability,
+including legacy clients, continue to receive the ordinary blocking tool result.
+The legacy 2025 experimental Tasks wire format is not advertised or translated.
+
+The gateway implements `tasks/get`, `tasks/update`, and cooperative
+`tasks/cancel`, using the [Tasks extension](https://tasks.extensions.modelcontextprotocol.io/).
+Reads and updates are scoped to the authenticated agent and its current tool
+visibility. A deleted/revoked/expired identity cannot retrieve a task by knowing
+its ID. Cancellation remains available to the owner even if the tool was hidden.
+There is deliberately no `tasks/list` and no task notification subscription;
+clients poll at the returned interval. Polling rechecks local visibility without
+forcing upstream tool discovery on each poll.
+
+Tasks detach the operation from the original HTTP request, not from its profile:
+approval and execution timeouts, policy decisions, history, and administrator
+approval still use the existing coordinator. Waiting for administrator approval
+is `working`; it is not an elicitation the requesting agent can approve itself.
+The usual notification opens the administrator's approval UI.
+
+When a modern upstream advertises Tasks, the upstream client accepts its task
+handle and polls to completion, without repeating `tools/call`. Mid-task
+sampling/elicitation input can be relayed through `input_required` and
+`tasks/update` only when the downstream task client declared the corresponding
+capability. Partial answers are accepted, unknown or duplicate answer keys are
+ignored, and repeated upstream polls do not repeatedly prompt for an answered
+input. Other unsupported input fails closed; the proxy does not synthesize
+answers or approve its own calls. Ordinary downstream clients can still wait for
+an upstream task that does not require client input.
+
+Task records and final results use the existing encrypted configuration storage.
+The handle is persisted before returning it. Finished results survive restart;
+unfinished tasks become `failed` with an explicit uncertain-outcome message and
+are **never automatically replayed**. A request disconnected before receiving
+its handle may still proceed; the wrapper does not claim exactly-once retries.
+Cancellation or a failure does not prove that an upstream side effect was rolled
+back. Inspect history and the upstream before repeating an irreversible action.
+
+Current bounds: three-day handle TTL, 32 active tasks per agent, 1,000 retained
+tasks globally, 8 MiB per final result, and a 64 MiB retained-state result budget.
+Expired records are pruned on startup and task creation. As with other config
+records, deletion does not erase historical journal entries or backups.
+Old state snapshots default the new `mcpTasks` collection to empty. Back up the
+volume before upgrading; an older binary cannot read journal events for the new
+collection, so a downgrade requires a compatible backup in a separate volume.
+
+The base SDK validates core `tools/call` results and deliberately does not decode
+Tasks result frames. The gateway therefore has a small authenticated V2 HTTP
+adapter for task creation/control, with explicit envelope/routing validation;
+execution still goes through the same token-scoped coordinator. The upstream
+extension path shares pinned DNS, network-address checks, credentials, response
+size limits and deadlines with the existing connection. It is not a new generic
+HTTP proxy.
+
+## Forwarded Skills
+
+Modern discovery also advertises `io.modelcontextprotocol/skills`, with
+`skills/list`, `skills/get`, and skill-file `resources/read`, following the
+[Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills).
+Skills are available only from configured upstreams for which the agent currently
+has at least one visible tool. This is upstream-level documentation visibility,
+not an independent per-skill permission editor. The virtual Approval MCP upstream
+is excluded. A profile change applies to subsequent listing, metadata, and file
+reads. Listings are paginated with continuations bound to the agent and visible
+upstream set; an unsupported upstream contributes an empty page.
+
+Each forwarded URI encodes both the immutable upstream ID and the original URI
+origin/path. Identical skill names and URIs from different upstreams do not
+collide, and relative file references resolve within that namespace. Given a
+gateway skill URI, `skills/get` can retrieve a skill not present in the listing.
+Arbitrary upstream resources are not exposed: reads must resolve to a skill's
+directory and, for static skills, to an entry in its manifest.
+
+Frontmatter, script/reference bytes, and digests are not rewritten. Skill
+metadata includes `approval-mcp/upstreamId` and `approval-mcp/toolNames` (native
+tool name to visible gateway tool name); server instructions explain the mapping
+to clients. Static file reads verify the manifest SHA-256 digest and byte size.
+Invalid, duplicate, or escaping manifest entries fail closed. Dynamic manifests
+remain explicitly `"dynamic"`; the gateway does not invent integrity guarantees.
+Files are retrieved lazily with no disk skill cache. Responses use private cache
+scope and zero freshness TTL. Optional `resources/directory/read` is not
+advertised; static manifests already enumerate supporting files.
+The URI adapter currently accepts canonical hierarchical URIs without userinfo,
+query strings, or fragments; unsupported URI forms fail rather than being
+silently rewritten.
+
+Forwarding a skill does **not** activate it, install or execute its scripts, or
+grant its `allowed-tools`. Host-side skill consent, frontmatter verification,
+and content-bound approval remain the client's responsibility. Tool invocations
+made while using a skill retain the gateway's ordinary visibility, policy,
+approval, timeout, and audit checks. Remote skill instructions remain untrusted
+content; digest consistency is not proof of trustworthiness.
 
 Compatibility is covered by integration tests that connect one legacy client
 and one auto-negotiating modern client to the same authenticated gateway and

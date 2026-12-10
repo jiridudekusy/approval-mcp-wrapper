@@ -7,6 +7,7 @@ import type {
 } from '@approval-mcp/contracts';
 import type { CredentialVault, UpstreamCredentials } from '@approval-mcp/upstream';
 import type { ToolCatalog } from '@approval-mcp/upstream';
+import { mergeStdioCredentials } from '@approval-mcp/upstream';
 import { isValidUpstreamAlias } from '@approval-mcp/gateway';
 import type { ConfigState, ConfigStateStore } from '@approval-mcp/state-store';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -20,9 +21,12 @@ import {
   MAX_DISPLAY_NAME_LENGTH,
   optionalText,
   upstreamMetadata,
+  upstreamConnection,
 } from './upstream-validation.js';
 
-function publicUpstream(record: Upstream) {
+function publicUpstream(record: Upstream, vault?: CredentialVault) {
+  const credentials = record.transport === 'stdio' && record.credentials !== undefined
+    ? vault?.decrypt(record.id, record.credentials) : undefined;
   return {
     id: record.id,
     alias: record.alias,
@@ -34,8 +38,14 @@ function publicUpstream(record: Upstream) {
       : { description: record.description }),
     ...(record.metadata === undefined ? {} : { metadata: record.metadata }),
     url: record.url,
+    transport: record.transport ?? 'http',
+    ...(record.transport === 'stdio' ? { stdio: record.stdio } : {}),
     allowPrivateNetwork: record.allowPrivateNetwork,
-    credentialsConfigured: record.credentials !== undefined,
+    credentialsConfigured: record.transport === 'stdio'
+      ? Object.keys(credentials?.env ?? {}).length > 0 : record.credentials !== undefined,
+    ...(record.transport === 'stdio' ? { configFiles: Object.entries(credentials?.files ?? {}).map(([name, content]) => ({
+      name, size: Buffer.byteLength(content), updatedAt: credentials?.fileUpdatedAt?.[name] ?? record.updatedAt,
+    })) } : {}),
     schemaVersion: record.schemaVersion,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
@@ -92,7 +102,7 @@ export async function registerUpstreamRoutes(
     if (!await authorizeAdmin(request, reply, options.sessions, false)) return;
     return options.state.read((state) =>
       Object.values(state.upstreams).map((value) =>
-        publicUpstream(value as unknown as Upstream),
+        publicUpstream(value as unknown as Upstream, options.credentialVault),
       ),
     );
   });
@@ -182,6 +192,8 @@ export async function registerUpstreamRoutes(
     const body = request.body as {
       alias?: unknown;
       url?: unknown;
+      transport?: unknown;
+      stdio?: unknown;
       allowPrivateNetwork?: unknown;
       credentials?: UpstreamCredentials;
       pluginId?: unknown;
@@ -199,12 +211,12 @@ export async function registerUpstreamRoutes(
       MAX_DESCRIPTION_LENGTH,
     );
     const metadata = upstreamMetadata(body.metadata);
+    const connection = upstreamConnection(body);
     if (
       typeof body.alias !== 'string' ||
       !isValidUpstreamAlias(body.alias) ||
       body.alias === SELF_UPSTREAM_ALIAS ||
-      typeof body.url !== 'string' ||
-      typeof body.allowPrivateNetwork !== 'boolean' ||
+      connection === invalidInput ||
       displayName === invalidInput ||
       description === invalidInput ||
       metadata === invalidInput
@@ -236,8 +248,7 @@ export async function registerUpstreamRoutes(
       ...(displayName === undefined ? {} : { displayName }),
       ...(description === undefined ? {} : { description }),
       ...(metadata === undefined ? {} : { metadata }),
-      url: new URL(body.url).href,
-      allowPrivateNetwork: body.allowPrivateNetwork,
+      ...connection,
       schemaVersion: 1,
       createdAt: now,
       updatedAt: now,
@@ -249,7 +260,8 @@ export async function registerUpstreamRoutes(
       ...(body.credentials === undefined
         ? {}
         : {
-            credentials: options.credentialVault?.encrypt(id, body.credentials) ??
+            credentials: options.credentialVault?.encrypt(id, connection.transport === 'stdio'
+              ? mergeStdioCredentials(undefined, body.credentials, now) ?? {} : body.credentials) ??
               (() => { throw new Error('Credential vault is unavailable'); })(),
           }),
     };
@@ -269,7 +281,7 @@ export async function registerUpstreamRoutes(
     if (!created) return aliasConflict(request, reply);
     await options.onUpstreamsChanged?.();
     reply.code(201);
-    return publicUpstream(record);
+    return publicUpstream(record, options.credentialVault);
   });
 
   app.put('/api/admin/upstreams/:id', async (request, reply) => {
@@ -279,6 +291,8 @@ export async function registerUpstreamRoutes(
       version?: unknown;
       alias?: unknown;
       url?: unknown;
+      transport?: unknown;
+      stdio?: unknown;
       allowPrivateNetwork?: unknown;
       credentials?: UpstreamCredentials | null;
       pluginId?: unknown;
@@ -323,11 +337,14 @@ export async function registerUpstreamRoutes(
       | { kind: 'invalid_pin' }
       | { kind: 'alias_conflict' }
       | { kind: 'invalid_alias' }
+      | { kind: 'invalid_connection' }
       | { kind: 'updated'; record: Upstream }
     >((state) => {
       if (!Object.hasOwn(state.upstreams, id)) return { result: { kind: 'not_found' } };
       const record = state.upstreams[id] as unknown as Upstream;
       if (body.version !== record.version) return { result: { kind: 'conflict' } };
+      const connection = upstreamConnection(body, record);
+      if (connection === invalidInput) return { result: { kind: 'invalid_connection' } };
       // A new alias must be valid and unused. Keeping the current alias is always
       // allowed, so an upstream stored before validation can still be edited
       // and renamed to a valid alias.
@@ -349,10 +366,7 @@ export async function registerUpstreamRoutes(
       let updated: Upstream = {
         ...record,
         ...(typeof body.alias === 'string' ? { alias: body.alias } : {}),
-        ...(typeof body.url === 'string' ? { url: new URL(body.url).href } : {}),
-        ...(typeof body.allowPrivateNetwork === 'boolean'
-          ? { allowPrivateNetwork: body.allowPrivateNetwork }
-          : {}),
+        ...connection,
         updatedAt: new Date().toISOString(),
         version: record.version + 1,
       };
@@ -397,7 +411,15 @@ export async function registerUpstreamRoutes(
           pluginVersion: body.pluginVersion,
         };
       }
-      if (body.credentials === null) {
+      if (updated.transport === 'stdio' && body.credentials !== undefined) {
+        const vault = options.credentialVault;
+        if (vault === undefined) throw new Error('Credential vault is unavailable');
+        let merged: UpstreamCredentials | undefined;
+        try { merged = mergeStdioCredentials(record.credentials === undefined ? undefined : vault.decrypt(record.id, record.credentials), body.credentials); }
+        catch { return { result: { kind: 'invalid_connection' } }; }
+        const { credentials: _old, ...withoutCredentials } = updated;
+        updated = { ...withoutCredentials, ...(merged === undefined ? {} : { credentials: vault.encrypt(record.id, merged) }) };
+      } else if (body.credentials === null) {
         const { credentials: _removed, ...withoutCredentials } = updated;
         updated = withoutCredentials;
       } else if (body.credentials !== undefined) {
@@ -425,6 +447,9 @@ export async function registerUpstreamRoutes(
       return { error: { code: 'upstream.not_found', message: 'Upstream not found', requestId: request.id } };
     }
     if (outcome.kind === 'conflict') return conflict(request, reply);
+    if (outcome.kind === 'invalid_connection') {
+      return reply.code(400).send({ error: { code: 'input.invalid', message: 'Invalid upstream connection', requestId: request.id } });
+    }
     if (outcome.kind === 'alias_conflict') return aliasConflict(request, reply);
     if (outcome.kind === 'invalid_alias') {
       reply.code(400);
@@ -441,7 +466,7 @@ export async function registerUpstreamRoutes(
       };
     }
     await options.onUpstreamsChanged?.();
-    return publicUpstream(outcome.record);
+    return publicUpstream(outcome.record, options.credentialVault);
   });
 
   app.delete('/api/admin/upstreams/:id', async (request, reply) => {

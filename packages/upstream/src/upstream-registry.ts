@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { Upstream, UpstreamId } from '@approval-mcp/contracts';
 
 import type { CredentialVault } from './credential-envelope.js';
+import type { TaskInputHandler } from './extensions.js';
 import {
   OfficialMcpConnectionFactory,
   type McpConnection,
@@ -22,6 +23,7 @@ export interface UpstreamCall {
   arguments?: Record<string, unknown>;
   signal?: AbortSignal;
   timeoutMs?: number;
+  taskInput?: TaskInputHandler;
 }
 
 export interface UpstreamResourceRead {
@@ -142,17 +144,25 @@ export class UpstreamRegistry extends EventEmitter {
       };
       if (connection !== previous) {
         this.#connections.set(upstreamId, connection);
-        if (previous !== undefined) await previous.close().catch(() => undefined);
+        if (previous !== undefined)
+          await previous.close().catch(() => undefined);
       }
       const oldCatalog = this.#catalogs.get(upstreamId);
       this.#catalogs.set(upstreamId, catalog);
       this.#health.set(upstreamId, { status: 'healthy', checkedAt });
-      if (oldCatalog === undefined || JSON.stringify(oldCatalog.tools) !== JSON.stringify(catalog.tools)) {
+      if (
+        oldCatalog === undefined ||
+        JSON.stringify(oldCatalog.tools) !== JSON.stringify(catalog.tools)
+      ) {
         this.emit('catalogChanged', catalog);
       }
       return catalog;
     } catch (error) {
-      if (connection !== undefined && connection !== previous && this.#connections.get(upstreamId) !== connection) {
+      if (
+        connection !== undefined &&
+        connection !== previous &&
+        this.#connections.get(upstreamId) !== connection
+      ) {
         await connection.close().catch(() => undefined);
       }
       if (generation === this.#generation) {
@@ -167,12 +177,17 @@ export class UpstreamRegistry extends EventEmitter {
   }
 
   async #connect(upstream: Upstream): Promise<McpConnection> {
-    const credentials = upstream.credentials === undefined
-      ? undefined
-      : this.#requireCredentialVault().decrypt(upstream.id, upstream.credentials);
+    const credentials =
+      upstream.credentials === undefined
+        ? undefined
+        : this.#requireCredentialVault().decrypt(
+            upstream.id,
+            upstream.credentials,
+          );
     return this.#connectionFactory.connect({
-      url: new URL(upstream.url),
-      allowPrivateNetwork: upstream.allowPrivateNetwork,
+      ...(upstream.transport === 'stdio'
+        ? { transport: 'stdio' as const, stdio: upstream.stdio! }
+        : { url: new URL(upstream.url), allowPrivateNetwork: upstream.allowPrivateNetwork }),
       ...(credentials === undefined ? {} : { credentials }),
     });
   }
@@ -188,11 +203,18 @@ export class UpstreamRegistry extends EventEmitter {
     return connection.callTool(
       {
         name: input.toolName,
-        ...(input.arguments === undefined ? {} : { arguments: input.arguments }),
+        ...(input.arguments === undefined
+          ? {}
+          : { arguments: input.arguments }),
       },
       {
         ...(input.signal === undefined ? {} : { signal: input.signal }),
-        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+        ...(input.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: input.timeoutMs }),
+        ...(input.taskInput === undefined
+          ? {}
+          : { taskInput: input.taskInput }),
       },
     );
   }
@@ -203,8 +225,26 @@ export class UpstreamRegistry extends EventEmitter {
       (await this.#connectAndReturn(input.upstreamId));
     return connection.readResource(
       { uri: input.uri },
-      input.timeoutMs === undefined ? undefined : { timeoutMs: input.timeoutMs },
+      input.timeoutMs === undefined
+        ? undefined
+        : { timeoutMs: input.timeoutMs },
     );
+  }
+
+  async listSkills(upstreamId: UpstreamId, cursor?: string) {
+    const connection =
+      this.#connections.get(upstreamId) ??
+      (await this.#connectAndReturn(upstreamId));
+    return connection.listSkills?.(cursor) ?? { skills: [] };
+  }
+
+  async getSkill(upstreamId: UpstreamId, uri: string) {
+    const connection =
+      this.#connections.get(upstreamId) ??
+      (await this.#connectAndReturn(upstreamId));
+    if (connection.getSkill === undefined)
+      throw new Error('Upstream does not support skills');
+    return connection.getSkill(uri);
   }
 
   health(upstreamId: UpstreamId): UpstreamHealth {
@@ -224,7 +264,8 @@ export class UpstreamRegistry extends EventEmitter {
   async #connectAndReturn(upstreamId: UpstreamId): Promise<McpConnection> {
     await this.refresh(upstreamId);
     const connection = this.#connections.get(upstreamId);
-    if (connection === undefined) throw new Error('Upstream connection missing');
+    if (connection === undefined)
+      throw new Error('Upstream connection missing');
     return connection;
   }
 

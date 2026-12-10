@@ -126,7 +126,7 @@ export function Upstreams({ csrfToken }: { csrfToken: string }) {
               <h2 className={item.displayName === undefined ? 'technical-name' : undefined}>{item.displayName ?? item.alias}</h2>
               {item.displayName !== undefined && <code className="record-alias">{item.alias}</code>}
               {item.description !== undefined && <p>{item.description}</p>}
-              <code>{item.url}</code>
+              <code>{item.transport === 'stdio' ? item.stdio?.command : item.url}</code>
               {item.metadata !== undefined && (
                 <dl className="record-metadata">
                   {Object.entries(item.metadata).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
@@ -134,6 +134,7 @@ export function Upstreams({ csrfToken }: { csrfToken: string }) {
               )}
             </div>
             <div className="record-badges">
+              {item.transport === 'stdio' && <span>stdio</span>}
               {item.allowPrivateNetwork && <span className="private-badge"><Icon name="alert" />{t('upstreams.privateBadge')}</span>}
               {item.credentialsConfigured && <span><Icon name="key" />{t('upstreams.authBadge')}</span>}
               {item.pluginId !== undefined && item.pluginVersion !== undefined && <span><Icon name="chip" />{item.pluginId} · {item.pluginVersion}</span>}

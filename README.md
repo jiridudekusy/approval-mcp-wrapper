@@ -102,12 +102,15 @@ the build above uses your current checkout.
 
 ## Initial setup
 
-1. In **Upstreams**, add your MCP server's Streamable HTTP URL. Set its alias,
+1. In **Upstreams**, choose **HTTP** (a Streamable HTTP URL) or **stdio** (a local executable).
+   For stdio, the program runs on the wrapper host, inside its container when using Docker;
+   see [stdio upstream setup and security](docs/operations/stdio-upstreams.md).
+   Set its alias,
    display name, description, optional credentials, and presentation plugin.
    Metadata can distinguish work and personal email accounts, for example.
    For a specialized presentation, first use **Plugins → Add plugin** to add
    its repository, preview the exact commit, and confirm that you trust its code.
-2. Select **Discover tools**. Enable private network access when intentionally
+2. Select **Discover tools**. For HTTP, enable private network access when intentionally
    connecting to a local or private network address.
 3. Configure rules in **Access → Profiles**. Start with read-only tools and
    use **Require approval** for sensitive operations. Set the approval wait
@@ -135,7 +138,12 @@ For OAuth, give your client the HTTP MCP endpoint without a manual token:
 
 The exact configuration format depends on the client. During browser
 authorization, choose a profile, agent name, and access lifetime. Client
-sign-in does not automatically approve individual tool calls.
+access defaults to one hour and can last up to **1 year (365 days)**.
+Access tokens remain short-lived and are refreshed only until the approved
+expiry; you can revoke the client earlier in **Access**. Existing grants are
+not extended automatically. Client sign-in does not automatically approve
+individual tool calls. One-off workspace setup keeps its separate 30-minute
+limit.
 
 For a manually created agent, add the HTTP header
 `Authorization: Bearer <agent-token>`. Keep the token out of public
@@ -171,6 +179,11 @@ message contents are not included. Notification display and available system
 actions depend on the device and browser.
 
 ## Declarative upstream setup
+
+Setup also supports **stdio MCP servers and encrypted configuration files**.
+The declaration references operator environment variables or file paths supplied
+through environment variables; missing secrets are collected in the approval UI.
+See [encrypted files and the Kubernetes setup example](docs/operations/stdio-upstreams.md#declarative-setup-with-files).
 
 A project can declare the upstreams it needs in `.approval-mcp.json` and
 submit that declaration with one command. The wrapper computes a plan

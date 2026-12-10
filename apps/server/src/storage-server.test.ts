@@ -1,10 +1,14 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect } from 'vitest';
-import { createConfigStateStore } from '@approval-mcp/state-store';
+import { describe, it, expect, vi } from 'vitest';
+import { createConfigStateStore, createNodeFileOperations } from '@approval-mcp/state-store';
+import { CredentialVault, UpstreamRegistry } from '@approval-mcp/upstream';
+import type { Upstream, UpstreamId, JsonValue } from '@approval-mcp/contracts';
+import Fastify from 'fastify';
+import { SessionService, InMemorySessionRepository } from './session-store.js';
 import { loadConfig } from './config.js';
 import { buildStorageServer } from './storage-server.js';
 import { StorageVault } from './storage-vault.js';
@@ -15,6 +19,59 @@ const headers = { host: 'localhost:43127' };
 const webRoot = fileURLToPath(new URL('./fixtures/storage-web', import.meta.url));
 
 describe('storage startup boundary', () => {
+  it('keeps configuration files encrypted across restart and materializes them only after unlock, including env-key startup', async () => {
+    const data = await directory();
+    const base = await mkdtemp('/dev/shm/approval-storage-files-test-');
+    const key = randomBytes(32);
+    vi.stubEnv('APPROVAL_MCP_RUNTIME_FILES_DIR', base);
+    const vault = await StorageVault.open(data, 'http://localhost:43127');
+    const wrap = { nonce: randomBytes(12).toString('base64url'), ciphertext: randomBytes(48).toString('base64url') };
+    await vault.initialize(key, { id: randomUUID(), name: 'Mac', salt: randomBytes(32).toString('base64url'), credential: { id: 'fixture', publicKey: 'fixture', counter: 0 }, wrap, createdAt: new Date().toISOString() }, wrap);
+    await vault.unlock(key);
+    const state = await createConfigStateStore(vault.runtimeDir, createNodeFileOperations(vault.codec!));
+    const id = 'files-unlock' as UpstreamId;
+    const upstream: Upstream = { id, alias: 'files', transport: 'stdio', url: '', allowPrivateNetwork: false,
+      stdio: { command: process.execPath, args: [fileURLToPath(new URL('../../../packages/upstream/test-fixtures/stdio-server.mjs', import.meta.url)), 'modern'] },
+      credentials: new CredentialVault(key).encrypt(id, { env: { FIXTURE_FILE: '{{file:kubeconfig}}' }, files: { kubeconfig: 'private-after-unlock\n' } }),
+      schemaVersion: 1, version: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    await state.mutate({ type: 'record.upserted', collection: 'upstreams', id, value: upstream as unknown as JsonValue });
+    await state.close(); vault.destroy();
+    expect(await readFile(join(data, 'storage-v1/state.snapshot.json'), 'utf8')).not.toContain('private-after-unlock');
+    let starts = 0;
+    let path: string | undefined;
+    const createRuntime: typeof import('./runtime.js').buildRuntime = async (config, codec) => {
+      starts++;
+      const restored = await createConfigStateStore(config.dataDir, createNodeFileOperations(codec));
+      const registry = new UpstreamRegistry({ upstreams: restored.read((snapshot) => Object.values(snapshot.upstreams)) as unknown as Upstream[], credentialVault: new CredentialVault(config.masterKey) });
+      await registry.refresh(id);
+      const result = await registry.call({ upstreamId: id, toolName: 'echo' }) as { content: [{ text: string }] };
+      const echo = JSON.parse(result.content[0].text);
+      expect(echo.fileContent).toBe('private-after-unlock\n'); path = echo.filePath;
+      const app = Fastify();
+      app.addHook('onClose', async () => { await registry.close(); await restored.close(); });
+      await app.ready();
+      return { app, sessions: new SessionService(new InMemorySessionRepository()) };
+    };
+    let app: Awaited<ReturnType<typeof buildStorageServer>> | undefined;
+    try {
+      app = await buildStorageServer(configFor(data), { webRoot, createRuntime });
+      expect(starts).toBe(0); expect(await readdir(base)).toEqual([]);
+      const status = await app.inject({ url: '/api/storage/status', headers });
+      const cookie = status.cookies.map((item) => `${item.name}=${item.value}`).join('; ');
+      const recover = (secret: Buffer) => app!.inject({ method: 'POST', url: '/api/storage/recover',
+        headers: { ...headers, cookie, origin: 'http://localhost:43127', 'x-storage-csrf': status.json().csrf }, payload: { key: secret.toString('base64url') } });
+      expect((await recover(randomBytes(32))).statusCode).toBe(400);
+      expect(starts).toBe(0);
+      expect((await recover(key)).statusCode).toBe(200);
+      expect(starts).toBe(1); expect(await readFile(path!, 'utf8')).toBe('private-after-unlock\n');
+      const oldPath = path!;
+      await app.close(); app = undefined;
+      await expect(stat(oldPath)).rejects.toMatchObject({ code: 'ENOENT' });
+      app = await buildStorageServer(configFor(data, key), { webRoot, createRuntime });
+      expect(starts).toBe(2);
+      expect((await app.inject({ url: '/api/storage/status', headers })).json().locked).toBe(false);
+    } finally { await app?.close(); vi.unstubAllEnvs(); await rm(base, { recursive: true, force: true }); }
+  });
   it('uses the existing environment key, migrates data and dispatches normal auth routes', async () => {
     const dir = await directory(); const key = randomBytes(32);
     const old = await createConfigStateStore(dir);

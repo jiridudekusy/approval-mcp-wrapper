@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Approval MCP · UI reference</title>
+  <link rel="stylesheet" href="../../apps/web/src/styles.css">
+  <style>
+    /* Reference-only layout. Product components use the actual application CSS. */
+    @font-face { font-family:Roboto; src:url('../../apps/web/public/assets/fonts/latin-ext-normal.woff2') format('woff2'); font-style:normal; font-weight:100 900; font-display:swap; }
+    @font-face { font-family:'Roboto Mono'; src:url('../../apps/web/public/assets/fonts/latin-ext-400-normal.woff2') format('woff2'); font-weight:400; font-display:swap; }
+    @font-face { font-family:'Roboto Mono'; src:url('../../apps/web/public/assets/fonts/latin-700-normal.woff2') format('woff2'); font-weight:700; font-display:swap; }
+    html { scroll-behavior:smooth; scroll-padding-top:24px; }
+    .reference-page { max-width:1260px; }
+    .reference-section { margin:0 0 40px; scroll-margin-top:24px; }
+    .reference-section > h2 { margin-bottom:6px; }
+    .reference-intro { color:var(--muted-strong); max-width:760px; margin-bottom:20px; }
+    .reference-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+    .reference-panel { min-width:0; padding:24px; border:1px solid var(--line); border-radius:16px; background:var(--surface); box-shadow:var(--shadow-sm); }
+    .reference-panel h3 { margin:0 0 16px; }
+    .reference-controls { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:12px 0; }
+    .reference-controls:last-child { margin-bottom:0; }
+    .reference-swatches { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:12px; }
+    .reference-swatch { padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--surface); min-width:0; }
+    .reference-swatch i { display:block; height:48px; margin-bottom:9px; border-radius:6px; background:var(--swatch); border:1px solid var(--line-soft); }
+    .reference-swatch code { display:block; font-size:11px; overflow-wrap:anywhere; }
+    .reference-swatch small { color:var(--muted); font-size:11px; }
+    .reference-grid label { display:grid; gap:8px; margin-bottom:16px; font-weight:600; }
+    .reference-grid label small { color:var(--muted-strong); font-weight:400; }
+    .reference-field { display:grid; gap:8px; margin-bottom:16px; }
+    .reference-field > label { margin:0; }
+    .reference-field > input, .reference-field > select { width:100%; min-width:0; }
+    .reference-field > small { color:var(--muted-strong); }
+    .reference-field > .reference-field-error { color:var(--negative); }
+    .reference-grid .reference-check { display:flex; align-items:center; gap:10px; }
+    .reference-grid textarea { width:100%; min-height:100px; padding:10px 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); }
+    .reference-grid label:last-child { margin-bottom:0; }
+    .reference-section .approval-detail { max-height:none; width:100%; }
+    .reference-note { margin:18px 0 0; color:var(--muted-strong); font-size:13px; }
+    .reference-date { font-variant-numeric:tabular-nums; }
+    .reference-icons { display:flex; flex-wrap:wrap; gap:16px; color:var(--primary-text); }
+    .reference-status { min-height:22px; margin:12px 0 0; color:var(--positive); }
+    .reference-field-error { color:var(--negative); font-weight:400; }
+    .reference-grid input[aria-invalid='true'] { border-color:var(--negative); }
+    .reference-layout-note { padding:16px; border-left:4px solid var(--primary); background:var(--primary-ultra); border-radius:10px; }
+    .reference-type-heading { margin:0 0 12px; font-size:30px; font-weight:650; letter-spacing:-.025em; color:var(--fg-strong); }
+    .reference-body { font-size:14px; line-height:1.5; }
+    .reference-mono { font:13px/1.6 'Roboto Mono',monospace; color:var(--muted-strong); }
+    @media(max-width:1120px) { .reference-grid { grid-template-columns:1fr; } }
+    @media(max-width:900px) {
+      .reference-shell { padding-top:0; padding-bottom:0; }
+      .reference-mobile { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 20px; background:var(--sidebar); border-bottom:1px solid var(--line); }
+      .reference-mobile .brand strong { font-size:14px; }
+      .reference-mobile .theme-toggle { white-space:nowrap; }
+      .reference-section .approval-detail { height:auto; border-radius:16px; }
+    }
+    @media(min-width:901px) { .reference-mobile { display:none; } }
+    @media(max-width:520px) { .reference-panel { padding:18px; } .reference-mobile .brand small { display:none; } .reference-mobile .theme-toggle { width:44px; min-height:44px; padding:0; justify-content:center; } .reference-mobile .theme-toggle span:last-child { display:none; } .reference-controls > button { min-height:44px; } }
+    @media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }
+  </style>
+</head>
+<body>
+<div class="shell reference-shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark"><span class="icon" data-icon="shield-check"></span></span><div><strong>Approval MCP</strong><small>INTERFACE REFERENCE</small></div></div>
+    <nav aria-label="Reference sections">
+      <button class="selected" type="button" data-target="foundations"><span class="icon" data-icon="eye"></span>Foundations</button>
+      <button type="button" data-target="controls"><span class="icon" data-icon="settings"></span>Controls</button>
+      <button type="button" data-target="forms"><span class="icon" data-icon="key"></span>Forms &amp; states</button>
+      <button type="button" data-target="approval"><span class="icon" data-icon="inbox"></span>Approval detail</button>
+      <button type="button" data-target="empty"><span class="icon" data-icon="arrow-history"></span>Empty states</button>
+      <button type="button" data-target="contract"><span class="icon" data-icon="chip"></span>Agent handoff</button>
+    </nav>
+    <div class="sidebar-foot"><button type="button" class="theme-toggle" data-theme-toggle><span class="icon" data-icon="moon"></span><span>Switch to dark</span></button><span class="secure-line"><span class="icon" data-icon="lock-closed"></span>Static reference · no backend</span></div>
+  </aside>
+  <main>
+    <div class="reference-mobile"><div class="brand"><span class="brand-mark"><span class="icon" data-icon="shield-check"></span></span><div><strong>Approval MCP</strong><small>UI REFERENCE</small></div></div><button type="button" class="theme-toggle" data-theme-toggle><span class="icon" data-icon="moon"></span><span>Switch to dark</span></button></div>
+    <div class="page reference-page">
+      <header class="page-header"><div><p class="eyebrow">SHARED DESIGN LANGUAGE / WYVERY</p><h1>One interface language.</h1><p>The existing Approval MCP theme and components, not a redesign.</p></div><span class="plugin-count">Reference: e3460ec</span></header>
+      <section id="foundations" class="reference-section">
+        <h2>Foundations</h2><p class="reference-intro">Blue actions, calm surfaces, readable content. Color means state; it is never the only signal.</p>
+        <div id="palette" class="reference-swatches" aria-label="Current application color tokens"></div>
+        <div class="reference-grid" style="margin-top:20px">
+          <article class="reference-panel"><h3>Typography</h3><p class="reference-type-heading">Roboto. Human content first.</p><p class="reference-body">Ordinary text is 14px / 1.5. Readable names and messages belong in the main view.</p><p class="reference-mono">work_mail__send_email · ID 62431</p><p class="reference-note">Roboto Mono is for technical identifiers and code, not for the whole interface.</p></article>
+          <article class="reference-panel"><h3>Icons &amp; geometry</h3><div class="reference-icons"><span class="icon" data-icon="shield-check"></span><span class="icon" data-icon="fingerprint"></span><span class="icon" data-icon="database"></span><span class="icon" data-icon="inbox"></span><span class="icon" data-icon="clock"></span><span class="icon" data-icon="check-circle"></span><span class="icon" data-icon="alert"></span></div><p class="reference-note">Existing SVG masks, currentColor, 16px by default. Controls: 9px radius. Cards: 16px. Metadata follows content.</p></article>
+        </div>
+      </section>
+      <section id="controls" class="reference-section">
+        <h2>Controls</h2><p class="reference-intro">One primary action per decision group. Separate destructive actions and keep their labels explicit.</p>
+        <div class="reference-grid">
+          <article class="reference-panel"><h3>Actions</h3><div class="reference-controls"><button type="button" class="primary" data-demo-action="Confirmed locally — reference only."><span class="icon" data-icon="fingerprint"></span>Confirm with passkey</button><button type="button" class="secondary-button" data-demo-action="Cancelled locally — reference only.">Cancel</button></div><div class="reference-controls"><button type="button" class="text-button" data-demo-action="Refresh requested locally — reference only."><span class="icon" data-icon="refresh"></span>Discover tools</button><button type="button" class="danger-link" data-demo-action="No request was denied. This is only a visual reference.">Deny request</button></div><div class="reference-controls"><button type="button" class="primary" disabled>Saving…</button><button type="button" class="secondary-button" disabled>Unavailable</button></div><p class="reference-status" role="status" data-demo-status></p></article>
+          <article class="reference-panel"><h3>Policy states</h3><div class="reference-controls"><span class="state-pill allow"><span class="icon" data-icon="check-circle"></span>Allow</span><span class="state-pill require_approval"><span class="icon" data-icon="pending"></span>Require approval</span><span class="state-pill deny"><span class="icon" data-icon="close-circle"></span>Deny</span><span class="state-pill unavailable"><span class="icon" data-icon="eye"></span>Not available</span></div><p class="reference-note">Status text and icons remain present in both themes. “Not available” is not the same state as an explicit “Deny”.</p></article>
+        </div>
+      </section>
+      <section id="forms" class="reference-section">
+        <h2>Forms &amp; states</h2><p class="reference-intro">Labels stay above their fields. Search and select align; helpers and errors do not collide with focus rings.</p>
+        <div class="reference-grid">
+          <article class="reference-panel"><h3>Consistent field geometry</h3><div class="reference-field"><label for="display-name">Display name</label><input id="display-name" value="Work email" aria-describedby="display-help"><small id="display-help">A readable name, separate from the stable alias.</small></div><div class="reference-field"><label for="outcome">Default tool policy</label><select id="outcome"><option>Require approval</option><option>Allow</option><option>Deny</option></select></div><label class="reference-check"><input type="checkbox" checked>Allow private network addresses</label><p class="reference-note">Changing this static form never changes a real server.</p></article>
+          <article class="reference-panel"><h3>Validation &amp; unavailable controls</h3><div class="reference-field"><label for="alias">Stable alias</label><input id="alias" value="Work Mail" aria-invalid="true" aria-describedby="alias-error"><small id="alias-error" class="reference-field-error">Use lowercase letters, digits, hyphens or underscores.</small></div><div class="reference-field"><label for="secret">Authorization header</label><input id="secret" type="password" value="demo-not-a-real-token" disabled aria-describedby="secret-help"><small id="secret-help">Do not place real credentials in a style guide.</small></div><div class="reference-field"><label for="reason">Reason for denial</label><textarea id="reason" placeholder="Explain why this request should not run…"></textarea></div></article>
+        </div>
+      </section>
+      <section id="approval" class="reference-section">
+        <h2>Approval detail</h2><p class="reference-intro">Show the human action, destination and content. Keep raw JSON and full identifiers in a technical disclosure.</p>
+        <article class="approval-detail" aria-label="Example approval detail">
+          <header><div><p class="eyebrow">WAITING FOR YOUR DECISION</p><h2>Send email to Alex Morgan</h2></div><span class="plugin-count">Sample data</span></header>
+          <dl class="approval-meta"><div><dt>Agent</dt><dd>Atlas workspace</dd></div><div><dt>Upstream</dt><dd>Work email <code>(work_mail)</code></dd></div><div><dt>Received</dt><dd class="reference-date">11/11/2026 at 14:30</dd></div></dl>
+          <div class="plugin-presentation"><section class="plugin-section warning"><h3>Requested operation</h3><p><strong>Alex Morgan</strong> <span class="reference-note">&lt;alex@example.invalid&gt;</span></p><p><strong>Subject</strong><br>Project Atlas: draft for review</p><p>Hi Alex, the draft is ready. Please share your feedback by Friday. Thank you.</p></section><details class="plugin-section"><summary>Show technical arguments</summary><pre>{
+  "to": "alex@example.invalid",
+  "subject": "Project Atlas: draft for review",
+  "body": "Hi Alex, the draft is ready. Please share your feedback by Friday. Thank you."
+}</pre></details></div>
+          <div class="reference-controls" style="justify-content:space-between;margin-top:24px"><button type="button" class="secondary-button danger-link" data-demo-action="No real operation was denied.">Deny</button><button type="button" class="primary" data-demo-action="No real operation was approved.">Allow once</button></div>
+          <p class="reference-status" role="status" data-demo-status></p>
+        </article>
+      </section>
+      <section id="empty" class="reference-section">
+        <h2>Empty states</h2><p class="reference-intro">Use space and a short explanation. Loading, no results, offline and locked are different states.</p>
+        <div class="empty-panel"><span class="empty-icon"><span class="icon" data-icon="check-circle"></span></span><h2>Nothing needs your attention</h2><p>New sensitive calls will appear here automatically.</p></div>
+      </section>
+      <section id="contract" class="reference-section">
+        <h2>Agent handoff</h2><p class="reference-intro">Reuse semantic tokens, component geometry and interaction rules. Keep the Wyvery name and domain language.</p>
+        <div class="reference-layout-note">Desktop: 252px navigation; compact desktop: 226px. At 900px, use the application's mobile header and bottom navigation. Forms stack at narrow widths. This reference page adapts its own documentation layout, not the production app's routes.</div>
+        <div class="reference-controls"><a class="secondary-button" href="look-and-feel.md">Read the design manual</a><a class="secondary-button" href="design-tokens.json">Design tokens · JSON</a><a class="secondary-button" href="design-tokens.css">Design tokens · CSS</a></div>
+        <p class="reference-note">This page loads the real application stylesheet. Samples do not authenticate, approve requests, send push, or contact upstream services.</p>
+      </section>
+    </div>
+  </main>
+</div>
+<script>
+  const root = document.documentElement;
+  function setIcons() {
+    document.querySelectorAll('[data-icon]').forEach((icon) => {
+      const value = `url('../../apps/web/public/assets/icons/${icon.dataset.icon}.svg')`;
+      icon.style.maskImage=value; icon.style.webkitMaskImage=value; icon.style.width='18px'; icon.style.height='18px'; icon.setAttribute('aria-hidden','true');
+    });
+  }
+  const keys=['--primary','--primary-ultra','--surface','--surface-soft','--ground','--sidebar','--fg-strong','--muted','--line','--positive','--warning','--negative'];
+  function renderPalette() {
+    const container=document.getElementById('palette'); container.replaceChildren();
+    const theme=getComputedStyle(root);
+    for (const key of keys) {
+      const swatch=document.createElement('div'); swatch.className='reference-swatch';
+      const color=document.createElement('i'); color.style.setProperty('--swatch',`var(${key})`); color.setAttribute('aria-hidden','true');
+      const label=document.createElement('code'); label.textContent=key;
+      const value=document.createElement('small'); value.textContent=theme.getPropertyValue(key).trim();
+      swatch.append(color,label,value); container.append(swatch);
+    }
+  }
+  function setTheme(theme,save=false) {
+    root.dataset.theme=theme;
+    document.querySelectorAll('[data-theme-toggle]').forEach((button)=>{
+      button.querySelector('span:last-child').textContent=theme==='dark'?'Switch to light':'Switch to dark';
+      button.setAttribute('aria-label',theme==='dark'?'Switch to light':'Switch to dark');
+      button.querySelector('[data-icon]').dataset.icon=theme==='dark'?'sun':'moon';
+    });
+    setIcons(); renderPalette();
+    if(save) { try { localStorage.setItem('approval-reference.theme',theme); } catch {} }
+  }
+  let saved; try { saved=localStorage.getItem('approval-reference.theme'); } catch {}
+  setTheme(saved==='light'||saved==='dark'?saved:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+  document.querySelectorAll('[data-theme-toggle]').forEach((button)=>button.addEventListener('click',()=>setTheme(root.dataset.theme==='dark'?'light':'dark',true)));
+  document.querySelectorAll('[data-target]').forEach((button)=>button.addEventListener('click',()=>{
+    document.getElementById(button.dataset.target).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    document.querySelectorAll('[data-target]').forEach((item)=>{item.classList.toggle('selected',item===button);if(item===button)item.setAttribute('aria-current','location');else item.removeAttribute('aria-current');});
+  }));
+  document.querySelectorAll('[data-demo-action]').forEach((button)=>button.addEventListener('click',()=>{
+    button.closest('article').querySelector('[data-demo-status]').textContent=button.dataset.demoAction;
+  }));
+</script>
+</body>
+</html>

@@ -90,6 +90,9 @@ The image runs as the unprivileged `node` user. Use a read-only root filesystem
 with `/data` as its writable volume. Probe `/health/live` for liveness and
 `/health/ready` for readiness. Individual upstream failures are visible in the
 admin UI but do not make the wrapper globally unready.
+If Compose or `docker run` overrides the image command, retain
+`node --disable-sigusr1 apps/server/dist/main.js`; otherwise SIGUSR1 can
+enable the Node inspector on the unlocked server.
 
 Upstream tool catalogs are checked every 30 seconds while the server runs.
 Changes also become visible immediately when an administrator uses **Discover

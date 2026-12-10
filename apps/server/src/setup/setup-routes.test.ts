@@ -30,6 +30,54 @@ const TOKENS: Record<string, { id: string; label: string }> = {
 };
 const apps: Awaited<ReturnType<typeof buildServerApp>>[] = [];
 
+it('supports stdio setup with encrypted files, explicit execution consent, redacted preview and idempotent rerun', async () => {
+  const calls: any[] = [];
+  const f = await fixture({ probe: async (input) => { calls.push(input); return { status: 'ok', toolCount: 1 }; } });
+  const declaration = { source: 'k8s-workspace', upstreams: [{ alias: 'kubernetes', transport: 'stdio',
+    stdio: { command: '/usr/local/bin/kubernetes-mcp-server', args: ['--config', '{{file:config.toml}}'] },
+    credentials: { files: { 'config.toml': 'kubeconfig="{{file:kubeconfig}}"\n', kubeconfig: 'never-show-this-kube-token\n' } },
+  }] };
+  const submitted = await f.app.inject({ method: 'POST', url: '/api/setup/requests', headers: { authorization: 'Bearer token-a' }, payload: declaration });
+  expect(submitted.statusCode).toBe(202);
+  expect(calls).toHaveLength(0);
+  const id = submitted.json().requestId;
+  const preview = await f.app.inject({ method: 'GET', url: `/api/setup/requests/${id}`, headers: f.authHeaders });
+  expect(preview.body).not.toContain('never-show-this-kube-token');
+  expect(preview.json().items[0]).toMatchObject({ desired: { transport: 'stdio', stdio: declaration.upstreams[0].stdio },
+    configFiles: [{ name: 'config.toml', status: 'provided' }, { name: 'kubeconfig', status: 'provided' }] });
+  const planDigest = preview.json().planDigest;
+  const blocked = await f.app.inject({ method: 'POST', url: `/api/setup/requests/${id}/verify`, headers: f.authHeaders, payload: { planDigest } });
+  expect(blocked.statusCode).toBe(400);
+  expect(calls).toHaveLength(0);
+  const verified = await f.app.inject({ method: 'POST', url: `/api/setup/requests/${id}/verify`, headers: f.authHeaders,
+    payload: { planDigest, allowProcessExecution: true } });
+  expect(verified.statusCode).toBe(200);
+  expect(calls[0]).toMatchObject({ transport: 'stdio', credentials: declaration.upstreams[0].credentials });
+  const applied = await f.app.inject({ method: 'POST', url: `/api/setup/requests/${id}/approve`, headers: f.authHeaders,
+    payload: { planDigest, verificationId: verified.json().verificationId, passkey: {} } });
+  expect(applied.statusCode).toBe(200);
+  const stored = f.upstreams()[0]!;
+  expect(JSON.stringify(stored)).not.toContain('never-show-this-kube-token');
+  expect(f.vault.decrypt(stored.id, stored.credentials!).files).toEqual(declaration.upstreams[0].credentials.files);
+  const repeated = await f.app.inject({ method: 'POST', url: '/api/setup/requests', headers: { authorization: 'Bearer token-a' }, payload: declaration });
+  expect(repeated.statusCode).toBe(200);
+  expect(repeated.json().status).toBe('unchanged');
+});
+
+it('collects missing stdio file credentials in the admin browser without exposing them in the plan', async () => {
+  const f = await fixture();
+  const request = await f.setup.submit({ source: 'k8s', upstreams: [{ alias: 'local', transport: 'stdio',
+    stdio: { command: 'node', args: ['{{file:kubeconfig}}'] }, credentialFields: ['file:kubeconfig'], credentialsRequired: true,
+  }] }, { id: 'a', label: 'Agent A' });
+  if (request.status !== 'pending') throw new Error('Expected pending');
+  const preview = f.setup.pending(request.requestId);
+  expect(preview.items[0]?.configFiles).toEqual([{ name: 'kubeconfig', status: 'required' }]);
+  const credentials = { local: { files: { kubeconfig: 'operator-entered-secret\n' } } };
+  const verified = await f.setup.verify(request.requestId, { planDigest: preview.planDigest, credentials, allowProcessExecution: true });
+  await f.setup.approve(request.requestId, { planDigest: preview.planDigest, credentials, verificationId: verified.verificationId });
+  expect(f.vault.decrypt(f.upstreams()[0]!.id, f.upstreams()[0]!.credentials!).files?.kubeconfig).toBe('operator-entered-secret\n');
+});
+
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
@@ -769,7 +817,7 @@ describe('declarative upstream setup hardening', () => {
 
     const large = await f.app.inject({
       method: 'POST', url: '/api/setup/requests', headers: json,
-      payload: JSON.stringify({ source: 'x'.repeat(70 * 1024), upstreams: [] }),
+      payload: JSON.stringify({ source: 'x'.repeat(1025 * 1024), upstreams: [] }),
     });
     expect(large.statusCode).toBe(413);
     expect(large.json().error.code).toBe('input.too_large');

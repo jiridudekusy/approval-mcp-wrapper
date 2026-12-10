@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { generateRegistrationOptions, generateAuthenticationOptions, verifyRegistrationResponse, verifyAuthenticationResponse, type RegistrationResponseJSON, type AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { ServerConfig } from './config.js';
 import { buildRuntime } from './runtime.js';
+import { cleanupRuntimeConfigFiles } from '@approval-mcp/upstream';
 import { StorageVault, vaultCredentialSchema, wrappingEnvelopeSchema } from './storage-vault.js';
 import { saveUnlockPush, sendUnlockPush } from './storage-unlock-push.js';
 import { rm } from 'node:fs/promises';
@@ -28,6 +29,7 @@ export async function buildStorageServer(config: ServerConfig, options: {
   setupToken?: string;
   webRoot?: string;
 } = {}): Promise<FastifyInstance> {
+  await cleanupRuntimeConfigFiles();
   const vault = await StorageVault.open(config.dataDir, config.expectedOrigin);
   if (!config.unlockNotifications) await rm(join(config.dataDir, 'storage-unlock-push.json'), { force: true });
   const legacy = await vault.hasLegacyData();

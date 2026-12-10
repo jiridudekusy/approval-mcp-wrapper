@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 
-import { buildRequest, readDeclarationText, runSetup } from './approval-mcp-setup.mjs';
+import { buildRequest, buildRequestFromSources, readDeclarationText, runSetup } from './approval-mcp-setup.mjs';
 
 const SECRET = 'secret-token-123';
 const CLIENT_TOKEN = 'amcp_client-token';
@@ -41,6 +41,21 @@ function harness(responses, env = { JIRA_TOKEN: SECRET, APPROVAL_MCP_TOKEN: CLIE
 }
 
 describe('buildRequest', () => {
+  it('resolves stdio environment and configuration references without literal secrets', async () => {
+    const text = JSON.stringify({ source: 'k8s', upstreams: [{ alias: 'kubernetes', transport: 'stdio',
+      stdio: { command: 'kubernetes-mcp-server', args: ['--config', '{{file:config.toml}}'] },
+      credentials: { env: { API_KEY: { env: 'API_KEY' } }, files: { 'config.toml': { env: 'K8S_CONFIG' }, kubeconfig: { fileEnv: 'KUBE_PATH' } } },
+    }] });
+    const readPaths = [];
+    const result = await buildRequestFromSources(text, { API_KEY: 'secret', K8S_CONFIG: 'kubeconfig="{{file:kubeconfig}}"\n', KUBE_PATH: '/operator/kubeconfig' }, async (path) => { readPaths.push(path); return 'cluster-secret\n'; });
+    assert.deepEqual(readPaths, ['/operator/kubeconfig']);
+    assert.equal(result.body.upstreams[0].credentials.files.kubeconfig, 'cluster-secret\n');
+    const missing = buildRequest(text, {});
+    assert.equal(missing.body.upstreams[0].credentials, undefined);
+    assert.deepEqual(missing.body.upstreams[0].credentialFields, ['env:API_KEY', 'file:config.toml', 'file:kubeconfig']);
+    assert.throws(() => buildRequest(text.replace('{"fileEnv":"KUBE_PATH"}', '"literal-secret"'), {}), /environment variables/);
+    await assert.rejects(buildRequestFromSources(text, { KUBE_PATH: '/secret/path' }, async () => { throw new Error('secret contents and path'); }), (error) => !error.message.includes('/secret/path') && !error.message.includes('secret contents'));
+  });
   it('resolves credentials from the environment', () => {
     const { body, awaitingCredentials } = buildRequest(declaration, { JIRA_TOKEN: SECRET });
     assert.deepEqual(body.upstreams[0].credentials, { authorization: `Bearer ${SECRET}` });

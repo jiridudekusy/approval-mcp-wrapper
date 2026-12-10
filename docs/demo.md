@@ -2,6 +2,11 @@
 
 [Watch the video (WebM)](media/approval-mcp-demo.webm)
 
+For the declarative workspace setup feature from PR #29, see the separate
+[workspace setup walkthrough](declarative-setup-demo.md). That recording is
+explicitly labeled as a PR preview and includes actual passkey verification
+through a browser test authenticator.
+
 The demo records the actual UI and local admin API. It starts with a
 pre-authenticated test session and does not demonstrate passkey or OAuth
 sign-in. It uses an isolated temporary data directory, fictional contacts,

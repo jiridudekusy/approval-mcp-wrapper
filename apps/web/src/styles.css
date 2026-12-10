@@ -3057,8 +3057,10 @@ pre,
 .oauth-form-heading h2 { margin: 0 0 3px; color: var(--fg-strong); font-size: 18px; }
 .oauth-form-heading p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .oauth-field { display: grid; gap: 7px; margin-top: 18px; color: var(--fg-strong); font-weight: 700; }
-.oauth-field input, .oauth-field select { width: 100%; min-height: 46px; padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--fg); background: var(--surface-raised); font: inherit; font-weight: 500; }
-.oauth-field input:focus-visible, .oauth-field select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.oauth-field input, .oauth-field select, .oauth-field textarea { width: 100%; min-height: 46px; padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--fg); background: var(--surface-raised); font: inherit; font-weight: 500; }
+.oauth-field input:focus-visible, .oauth-field select:focus-visible, .oauth-field textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.oauth-field textarea { resize: vertical; font-family: var(--font-mono, monospace); }
+.setup-program { max-width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .oauth-field small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
 .oauth-expiry { display: flex; gap: 11px; margin-top: 20px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--primary-ultra); }
 .oauth-expiry > .icon { flex: none; margin-top: 2px; color: var(--primary-text); }

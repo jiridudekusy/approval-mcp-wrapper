@@ -2,11 +2,13 @@ export type SetupAction = 'create' | 'update' | 'unchanged';
 export type SetupCredentialPlan = 'none' | 'provided' | 'keep' | 'required' | 'remove';
 export type SetupField =
   | 'url' | 'allowPrivateNetwork' | 'displayName' | 'description'
-  | 'metadata' | 'credentials';
+  | 'metadata' | 'credentials' | 'stdio';
 export type SetupValueField = Exclude<SetupField, 'credentials'>;
 
 export interface SetupUpstreamValues {
   url: string;
+  transport?: 'stdio';
+  stdio?: { command: string; args: string[]; cwd?: string };
   allowPrivateNetwork: boolean;
   displayName?: string;
   description?: string;
@@ -22,6 +24,7 @@ export interface SetupPlanItem {
   desired: SetupUpstreamValues;
   credentials: SetupCredentialPlan;
   credentialFields?: string[];
+  configFiles?: { name: string; status: 'provided' | 'keep' | 'required' | 'remove' }[];
   /** The address an URL change replaces; only the authenticated approval view carries it. */
   previousUrl?: string;
 }
@@ -54,8 +57,9 @@ const VALUE_FIELDS: readonly SetupValueField[] = [
 
 function displayValue(values: SetupUpstreamValues, field: SetupValueField): SetupDisplayValue | undefined {
   switch (field) {
-    case 'url': return values.url;
-    case 'allowPrivateNetwork': return values.allowPrivateNetwork;
+    case 'stdio': return values.stdio === undefined ? undefined : JSON.stringify(values.stdio, null, 2);
+    case 'url': return values.transport === 'stdio' ? undefined : values.url;
+    case 'allowPrivateNetwork': return values.transport === 'stdio' ? undefined : values.allowPrivateNetwork;
     case 'displayName': return values.displayName;
     case 'description': return values.description;
     case 'metadata': {
@@ -70,7 +74,7 @@ function displayValue(values: SetupUpstreamValues, field: SetupValueField): Setu
 /** Every value the operator approves for one upstream, marking the changed ones. */
 export function valueRows(item: SetupPlanItem): SetupValueRow[] {
   const rows: SetupValueRow[] = [];
-  for (const field of VALUE_FIELDS) {
+  for (const field of [...VALUE_FIELDS, 'stdio'] as const) {
     const value = displayValue(item.desired, field);
     if (value === undefined) continue;
     const before = field === 'url' ? item.previousUrl : undefined;
@@ -91,17 +95,24 @@ export function enteredValue(entered: Readonly<Record<string, string>>, alias: s
 export function approvalCredentials(
   items: readonly SetupPlanItem[],
   entered: Readonly<Record<string, string>>,
-): Record<string, { authorization?: string; headers?: Record<string, string> }> | undefined {
-  const result: Record<string, { authorization?: string; headers?: Record<string, string> }> = {};
+): Record<string, SetupCredentials> | undefined {
+  const result: Record<string, SetupCredentials> = {};
   for (const item of items) {
     const fields = credentialInputs(item);
     if (fields.length === 0) continue;
-    const values = fields.map((field) => enteredValue(entered, credentialInputKey(item.alias, field)).trim());
+    const values = fields.map((field) => {
+      const value = enteredValue(entered, credentialInputKey(item.alias, field));
+      return item.desired.transport === 'stdio' ? value : value.trim();
+    });
     if (item.credentials === 'none' && values.every((value) => value === '')) continue;
-    if (values.some((value) => value === '')) return undefined;
-    const credentials: { authorization?: string; headers?: Record<string, string> } = {};
+    if (values.some((value, index) => value === '' && !(item.desired.transport === 'stdio' &&
+      fields[index]!.startsWith('file:') && Object.hasOwn(entered, credentialInputKey(item.alias, fields[index]!))))) return undefined;
+    const credentials: SetupCredentials = {};
     fields.forEach((field, index) => {
-      if (field.toLowerCase() === 'authorization') credentials.authorization = values[index]!;
+      if (item.desired.transport === 'stdio') {
+        if (field.startsWith('file:')) credentials.files = { ...credentials.files, [field.slice(5)]: values[index]! };
+        else credentials.env = { ...credentials.env, [field.slice(4)]: values[index]! };
+      } else if (field.toLowerCase() === 'authorization') credentials.authorization = values[index]!;
       else credentials.headers = { ...credentials.headers, [field]: values[index]! };
     });
     Object.defineProperty(result, item.alias, {
@@ -116,12 +127,14 @@ export function approvalCredentials(
 
 export function credentialInputs(item: SetupPlanItem): string[] {
   return item.credentials === 'required' || (item.credentials === 'none' && item.action !== 'unchanged')
-    ? item.credentialFields ?? ['Authorization'] : [];
+    ? item.credentialFields ?? (item.desired.transport === 'stdio' ? [] : ['Authorization']) : [];
 }
 
 export function credentialInputKey(alias: string, field: string): string {
-  return field.toLowerCase() === 'authorization' ? alias : JSON.stringify([alias, field.toLowerCase()]);
+  return field.toLowerCase() === 'authorization' ? alias : JSON.stringify([alias, field.startsWith('env:') || field.startsWith('file:') ? field : field.toLowerCase()]);
 }
+
+interface SetupCredentials { authorization?: string; headers?: Record<string, string>; env?: Record<string, string>; files?: Record<string, string> }
 
 export function warnsAboutPrivateNetwork(item: SetupPlanItem): boolean {
   return item.action !== 'unchanged' &&

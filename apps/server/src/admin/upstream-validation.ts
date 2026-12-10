@@ -1,3 +1,7 @@
+import type { Upstream } from '@approval-mcp/contracts';
+import { stdioConfigSchema, stdioCredentialPatchSchema } from '@approval-mcp/upstream';
+import { z } from 'zod';
+
 /** Validation shared by the admin upstream routes and declarative setup. */
 export const MAX_DISPLAY_NAME_LENGTH = 120;
 export const MAX_DESCRIPTION_LENGTH = 1_000;
@@ -38,4 +42,36 @@ export function upstreamMetadata(value: unknown) {
     metadata[key] = rawValue.trim();
   }
   return entries.length === 0 ? undefined : metadata;
+}
+const httpCredentials = z.object({
+  authorization: z.string().max(16384).optional(),
+  headers: z.record(z.string().max(256), z.string().max(16384))
+    .refine((headers) => Object.keys(headers).length <= 64).optional(),
+}).strict();
+
+/** Local process configuration is admin-only. Existing transport cannot change in-place. */
+export function upstreamConnection(body: {
+  transport?: unknown; url?: unknown; stdio?: unknown;
+  allowPrivateNetwork?: unknown; credentials?: unknown;
+}, existing?: Upstream): Pick<Upstream, 'transport' | 'url' | 'stdio' | 'allowPrivateNetwork'> | typeof invalidInput {
+  const transport = body.transport === undefined ? existing?.transport ?? 'http' : body.transport;
+  if (existing === undefined && body.credentials === null) return invalidInput;
+  if (existing !== undefined && transport !== (existing.transport ?? 'http')) return invalidInput;
+  if (transport === 'stdio') {
+    const config = stdioConfigSchema.safeParse(body.stdio === undefined ? existing?.stdio : body.stdio);
+    if (!config.success || (body.url !== undefined && body.url !== '') ||
+      (body.allowPrivateNetwork !== undefined && body.allowPrivateNetwork !== false)) return invalidInput;
+    if (body.credentials != null && !stdioCredentialPatchSchema.safeParse(body.credentials).success) return invalidInput;
+    return { transport, url: '', stdio: config.data, allowPrivateNetwork: false };
+  }
+  if (transport !== 'http' || body.stdio !== undefined) return invalidInput;
+  if (body.credentials != null && !httpCredentials.safeParse(body.credentials).success) return invalidInput;
+  const url = body.url === undefined ? existing?.url : body.url;
+  const allowPrivateNetwork = body.allowPrivateNetwork === undefined ? existing?.allowPrivateNetwork : body.allowPrivateNetwork;
+  if (typeof url !== 'string' || typeof allowPrivateNetwork !== 'boolean') return invalidInput;
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username !== '' || parsed.password !== '') return invalidInput;
+    return { transport, url: parsed.href, allowPrivateNetwork };
+  } catch { return invalidInput; }
 }

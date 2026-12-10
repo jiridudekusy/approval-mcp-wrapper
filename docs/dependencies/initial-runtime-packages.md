@@ -124,3 +124,30 @@ Assessment date: 2026-10-09
 - License: MIT.
 - Security: must pass the lockfile npm audit and CI advisory gate before merge.
 - Rationale: required to render the React web application.
+
+## yaml@2.9.1
+
+- Assessed: 2026-12-10.
+- Release: 2026-09-11; latest stable version at assessment, according to the
+  [npm registry](https://registry.npmjs.org/yaml) and
+  [upstream release](https://github.com/eemeli/yaml/releases/tag/v2.9.1).
+- Adoption: 345,411,287 npm downloads in 2026-12-03 through 2026-12-09
+  ([npm download statistics](https://api.npmjs.org/downloads/point/2026-12-03:2026-12-09/yaml)).
+- Maintainers: one npm maintainer, eemeli; maintained upstream repository,
+  with its latest commit dated 2026-09-23 at assessment
+  ([repository activity](https://github.com/eemeli/yaml/commits/main/)).
+- Direct runtime dependencies: zero; no transitive runtime dependencies.
+- License: ISC.
+- Security: the [GitHub Advisory Database query](https://api.github.com/advisories?ecosystem=npm&affects=yaml%402.9.1)
+  and [OSV API](https://google.github.io/osv.dev/api/#osvquery) query for npm
+  `yaml` version `2.9.1` returned no matching advisories on 2026-12-10.
+  `npm audit --omit=dev --audit-level=high` passed with no YAML finding;
+  the full runtime tree still reports one low Fastify advisory and one
+  moderate `@hono/node-server` advisory. This is not a claim that the entire
+  tree has no advisories. The existing CI advisory gate remains enabled.
+- Rationale: the isolated Kubernetes local-vault PoC accepts kubeconfig YAML;
+  Node.js built-ins only parse JSON and cannot read ordinary kubeconfig YAML.
+  Its `normalizeKubeconfig` path limits input to 256 KiB, rejects duplicate
+  keys and YAML aliases, validates an allowlisted configuration shape, and
+  serializes accepted data to JSON before storage. This admission covers
+  that parser dependency, not arbitrary execution of kubeconfig plugins.

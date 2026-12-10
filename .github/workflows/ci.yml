@@ -38,6 +38,7 @@ jobs:
         run: |
           npm run test:setup-ui
           npm run test:plugin-ui
+          npm run test:stdio-ui
           npm run test:passkey-vault-ui
           npm run test:storage-vault-ui
       - name: Generate CycloneDX SBOM
@@ -129,6 +130,22 @@ jobs:
 
           root_status="$(curl --silent -H 'Host: localhost:3000' --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/)"
           test "$root_status" = 200
+
+          # SIGUSR1 must not start Node's inspector in the unlocked server.
+          docker kill --signal=SIGUSR1 "$container_name" >/dev/null
+          sleep 1
+          curl --fail --silent -H 'Host: localhost:3000' http://127.0.0.1:3000/health/ready \
+            | jq --exit-status '.ready == true' >/dev/null
+          docker exec "$container_name" node --input-type=module -e '
+            let refused = false;
+            try {
+              await fetch("http://127.0.0.1:9229/json", { signal: AbortSignal.timeout(1000) });
+            } catch (error) {
+              if (error.cause?.code !== "ECONNREFUSED") throw error;
+              refused = true;
+            }
+            if (!refused) throw new Error("SIGUSR1 opened the Node inspector");
+          '
 
           # No production catalog or automatic installs. Use an explicit,
           # separate fixture state so the live server remains its only writer.
