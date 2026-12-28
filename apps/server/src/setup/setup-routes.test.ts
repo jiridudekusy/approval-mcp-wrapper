@@ -227,6 +227,58 @@ async function seed(f: Fixture, upstream: Partial<Upstream> & { id: string }) {
 }
 
 describe('declarative upstream setup API', () => {
+  it('discovers all selected ready connections, including unchanged ones, without attesting or persisting the plan', async () => {
+    const calls: unknown[] = [];
+    const f = await fixture({ probe: async (input) => { calls.push(input); return { status: 'ok', toolCount: 2,
+      tools: [{ name: 'declared' }, { name: 'catalog_only', description: 'Not present in the declaration' }] }; } });
+    await seed(f, { id: 'existing', displayName: 'Jira' });
+    const id = (await submit(f, [jira, { alias: 'mail', url: 'https://mail.example/mcp', credentialsRequired: true }])).json().requestId;
+    const proposal = (await view(f, id)).json();
+    expect(proposal.items[0].action).toBe('unchanged');
+    const url = `/api/setup/requests/${id}/discover`;
+    const payload = { planDigest: proposal.planDigest, aliases: ['jira'] };
+    expect((await f.app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
+    expect((await f.app.inject({ method: 'POST', url, payload, headers: { authorization: 'Bearer token-a' } })).statusCode).toBe(401);
+    expect((await f.app.inject({ method: 'POST', url, payload, headers: { cookie: f.authHeaders.cookie } })).statusCode).toBe(403);
+    expect(calls).toHaveLength(0);
+    const discovered = await f.app.inject({ method: 'POST', url, payload, headers: f.authHeaders });
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.headers['cache-control']).toBe('no-store');
+    expect(discovered.json().results[0].tools).toHaveLength(2);
+    expect(discovered.body).not.toContain('verificationId');
+    expect(f.upstreams()).toHaveLength(1);
+    expect(f.upstreamChanges()).toBe(0);
+    expect((await digest(f, id))).toBe(proposal.planDigest);
+    await expect(f.setup.approve(id, { planDigest: proposal.planDigest, credentials: { mail: { authorization: SECRET } } })).rejects.toMatchObject({ code: 'setup.verification_required' });
+    expect(calls).toHaveLength(1);
+    for (const aliases of [['unknown'], ['jira', 'jira'], []]) {
+      expect((await f.app.inject({ method: 'POST', url, payload: { ...payload, aliases }, headers: f.authHeaders })).statusCode).toBe(400);
+    }
+    expect((await f.app.inject({ method: 'POST', url, payload: { ...payload, planDigest: 'old' }, headers: f.authHeaders })).statusCode).toBe(409);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('keeps failed discovery non-destructive, requires stdio consent and uses entered credentials without leaking them', async () => {
+    const calls: any[] = [];
+    const f = await fixture({ probe: async (input) => { calls.push(input); return { status: 'error', code: 'connection_failed' }; } });
+    const id = (await submit(f, [{ alias: 'local', transport: 'stdio', stdio: { command: 'node', args: [] },
+      credentialFields: ['env:TOKEN'], credentialsRequired: true,
+      defaultRules: [{ toolName: 'declared_tool', outcome: 'require_approval' }] }])).json().requestId;
+    const planDigest = await digest(f, id);
+    const credentials = { local: { env: { TOKEN: SECRET } } };
+    const url = `/api/setup/requests/${id}/discover`;
+    const payload = { planDigest, aliases: ['local'], credentials };
+    expect((await f.app.inject({ method: 'POST', url, payload, headers: f.authHeaders })).json().error.code).toBe('setup.execution_confirmation_required');
+    expect(calls).toHaveLength(0);
+    const discovered = await f.app.inject({ method: 'POST', url, payload: { ...payload, allowProcessExecution: true }, headers: f.authHeaders });
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.json().results).toEqual([{ alias: 'local', status: 'error', code: 'connection_failed' }]);
+    expect(discovered.body).not.toContain(SECRET);
+    expect(calls[0].credentials).toEqual(credentials.local);
+    expect((await view(f, id)).json().items[0].desired.defaultRules[0].toolName).toBe('declared_tool');
+    expect(f.upstreams()).toHaveLength(0);
+    expect((await status(f, id)).body).not.toContain('tools');
+  });
   it('edits only the admin proposal, binds verification to its new digest and retains original submission idempotency', async () => {
     const f = await fixture();
     const submitted = await submit(f, [jira]);

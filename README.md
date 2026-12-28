@@ -248,7 +248,15 @@ Step by step:
    `credentialFields: ["Authorization", "X-API-Key"]` may also declare field
    names explicitly without environment references. The values are never
    returned to the CLI or an LLM.
-5. **Test MCP connections.** This is an explicit, authenticated network action
+5. **Load tools and test MCP connections.** The authenticated review page
+   automatically attempts catalog discovery once credentials are ready; stdio
+   programs require explicit execution consent first. The matrix's **Test
+   connection and load tools** button retries a failed load. Failure leaves
+   declared rules editable. There is no separate rule activation toggle:
+   choose the desired action directly in each tool row.
+
+   Automatic discovery does not verify or approve the final plan. Use **Test
+   MCP connections** before confirming. This is an explicit, authenticated network action
    to the displayed destinations. The server initializes each changed MCP
    connection and discovers its tools, using the same network policy as normal
    connections. It never calls a tool. Tests have a 10-second deadline per
@@ -327,10 +335,12 @@ Safety rules:
 - Nothing is deleted. Upstreams missing from the declaration stay as they are.
 - Stored credentials never move to a changed URL. They are removed, or the
   approval page asks for new ones when the declaration requires them.
-- Approval is bound to the plan that was shown and to its request. A pending
-  request never changes: only an identical submission reuses it, and any
+- Approval is bound to the plan that was shown and to its request. A requester
+  cannot change a pending request: only an identical submission reuses it, and any
   other input, including different credentials, becomes a new request with
-  its own approval. The plan is recomputed and written in one step with every
+  its own approval. Only an authenticated admin can edit a pending proposal's
+  default rules; this issues a new plan digest and invalidates prior verification.
+  The plan is recomputed and written in one step with every
   other upstream change, so if the upstreams changed in the meantime,
   approval fails and the request is dropped; run the CLI again. Admin edits
   based on a version that setup replaced fail the same way.

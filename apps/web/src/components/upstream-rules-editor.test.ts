@@ -22,7 +22,9 @@ describe('shared upstream rule matrix', () => {
         upstreamId: 'mail', refreshedAt: '', tools: [{ name: 'read', description: 'Read inbox', inputSchema: {} }],
       },
     })));
-    for (const text of ['profile-matrix', 'profile-tool-row', 'outcome-segments', 'Read inbox', 'All tools', 'Select all visible tools', 'send', 'Conditional']) expect(html).toContain(text);
+    for (const text of ['profile-matrix', 'profile-tool-row', 'outcome-segments', 'Read inbox', 'All tools', 'Select all visible tools', 'send', 'Argument conditions', 'Use shared rule']) expect(html).toContain(text);
+    expect(html).not.toContain('Rule options');
+    expect(html).not.toContain('Enabled');
     expect(html).not.toContain('empty means all');
     expect(html).not.toContain('value="send"');
     expect(html).toContain('trusted');

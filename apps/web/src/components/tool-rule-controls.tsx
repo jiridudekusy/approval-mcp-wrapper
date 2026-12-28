@@ -14,7 +14,7 @@ export function RuleOutcomeSegments({ value, compact = false, disabled, clearLab
 }) {
   const { t } = useI18n();
   return <div className={`outcome-segments${compact ? ' compact-segments' : ''}`}>
-    <button type="button" title={clearLabel} aria-label={clearLabel} aria-pressed={value === ''} disabled={disabled} onClick={() => onChange('')}>{compact ? '–' : t('profiles.notSet')}</button>
+    <button type="button" title={clearLabel} aria-label={clearLabel} aria-pressed={value === ''} disabled={disabled} onClick={() => onChange('')}>{compact ? '–' : clearLabel}</button>
     {RULE_OUTCOMES.map((outcome) => <button type="button" title={ruleOutcomeLabel(t, outcome)} aria-label={ruleOutcomeLabel(t, outcome)} aria-pressed={value === outcome} className={outcome} disabled={disabled} key={outcome} onClick={() => onChange(outcome)}>{compact ? (outcome === 'deny' ? '×' : outcome === 'allow' ? '✓' : '!') : outcome === 'require_approval' ? t('profiles.outcomeApprovalCompact') : ruleOutcomeLabel(t, outcome)}</button>)}
   </div>;
 }

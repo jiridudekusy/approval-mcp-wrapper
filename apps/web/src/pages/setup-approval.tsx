@@ -7,7 +7,7 @@ import { Icon } from '../components/icon.js';
 import { LanguageSwitch } from '../components/language-switch.js';
 import { readConfigurationFile } from '../components/upstream-config-files.js';
 import { SetupRulesReview } from '../components/setup-rules-review.js';
-import type { ToolCatalogView } from '../components/tool-catalog.js';
+import { useSetupCatalogs } from '../components/use-setup-catalogs.js';
 import {
   approvalCredentials,
   credentialInputs,
@@ -43,7 +43,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
   const [now, setNow] = useState(() => Date.now());
   const [trustProcesses, setTrustProcesses] = useState(false);
   const [draftRules, setDraftRules] = useState<Record<string, UpstreamDefaultRule[]>>({});
-  const [catalogs, setCatalogs] = useState<Record<string, ToolCatalogView>>({});
+  const discovery = useSetupCatalogs({ request, entered, trustProcesses, csrfToken, suspended: busy || outcome !== 'pending' });
 
   useEffect(() => {
     let active = true;
@@ -53,7 +53,6 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
     setVerification(undefined);
     setTrustProcesses(false);
     setDraftRules({});
-    setCatalogs({});
     void api<SetupRequestView>(`/api/setup/requests/${encodeURIComponent(requestId)}`)
       .then((result) => { if (active) setRequest(result); })
       .catch(() => { if (active) setError(true); });
@@ -67,8 +66,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
 
   const credentials = request === undefined ? undefined : approvalCredentials(request.items, entered);
   const verified = Object.keys(draftRules).length === 0 && verification?.verificationId !== undefined && verification.expiresAt !== undefined && Date.parse(verification.expiresAt) > now;
-  const needsProcessTrust = request?.items.some((item) => item.desired.transport === 'stdio' &&
-    (item.action !== 'unchanged' || Object.hasOwn(draftRules, item.alias))) ?? false;
+  const needsProcessTrust = request?.items.some((item) => item.desired.transport === 'stdio') ?? false;
 
   async function verify() {
     if (request === undefined || credentials === undefined) return;
@@ -89,9 +87,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
         method: 'POST', body: JSON.stringify({ planDigest: proposal.planDigest, credentials, ...(needsProcessTrust ? { allowProcessExecution: trustProcesses } : {}) }),
       }, csrfToken);
       setVerification(result);
-      setCatalogs((current) => ({ ...current, ...Object.fromEntries(result.results.filter((item) => item.status === 'ok' && item.tools !== undefined).map((item) => [item.alias, {
-        upstreamId: item.alias, refreshedAt: result.checkedAt, tools: item.tools!.map((tool) => ({ ...tool, inputSchema: {} })),
-      }])) }));
+      discovery.receive(result);
       setNow(Date.now());
     } catch { setError(true); }
     finally { setBusy(false); }
@@ -188,7 +184,11 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
                   {item.configFiles?.map((file) => <div key={file.name} style={{ display: 'contents' }}><dt>{t('upstreams.configFiles')}</dt><dd><code>{file.name}</code> · {t(`setup.credentials.${file.status}` as MessageKey)}</dd></div>)}
                 </dl>
                 <SetupRulesReview item={item} value={Object.hasOwn(draftRules, item.alias) ? draftRules[item.alias]! : item.desired.defaultRules ?? []}
-                  busy={busy} catalog={Object.hasOwn(catalogs, item.alias) ? catalogs[item.alias] : undefined} onChange={(rules) => {
+                  busy={busy} catalog={Object.hasOwn(discovery.catalogs, item.alias) ? discovery.catalogs[item.alias] : undefined}
+                  discovering={discovery.loadingAliases.includes(item.alias)} discoveryError={discovery.errors[item.alias] === true}
+                  discoveryDisabled={busy || discovery.loadingAliases.length > 0 || !discovery.readyAliases.includes(item.alias)}
+                  discoveryHint={t(discovery.readyAliases.includes(item.alias) ? 'setup.catalogAuto' : item.desired.transport === 'stdio' && !trustProcesses ? 'setup.catalogNeedsTrust' : 'setup.catalogNeedsCredentials')}
+                  onDiscover={() => discovery.retry(item.alias)} onChange={(rules) => {
                     setVerification(undefined);
                     setDraftRules((current) => ({ ...current, [item.alias]: rules }));
                   }} />
@@ -228,7 +228,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
             <section className="setup-verification" aria-label={t('setup.verifyTitle')}>
             <div className="oauth-form-heading"><h2>{t('setup.verifyTitle')}</h2><p>{t('setup.verifyHint')}</p></div>
             {needsProcessTrust && <label className="check-row"><input type="checkbox" checked={trustProcesses} onChange={(event) => { setTrustProcesses(event.target.checked); setVerification(undefined); }} /><span>{t('setup.trustProcesses')}</span></label>}
-            <button type="button" className="secondary-button" disabled={busy || credentials === undefined || (needsProcessTrust && !trustProcesses)} onClick={() => void verify()}>{t(busy ? 'setup.checking' : 'setup.verify')}</button>
+            <button type="button" className="secondary-button" disabled={busy || discovery.loadingAliases.length > 0 || credentials === undefined || (needsProcessTrust && !trustProcesses)} onClick={() => void verify()}>{t(busy ? 'setup.checking' : 'setup.verify')}</button>
             {verification && <p className="oauth-intro">{t('setup.checkedAt')}: {formatDate(new Date(verification.checkedAt))}{verification.verificationId && !verified ? ` · ${t('setup.verificationExpired')}` : ''}</p>}
             </section>
             {error && <p className="oauth-error" role="alert">{t('setup.failed')}</p>}

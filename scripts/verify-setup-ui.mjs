@@ -33,6 +33,11 @@ const sessions = new SessionService(new InMemorySessionRepository());
 let oauth, passkeys, origin, app, browser, cli, page;
 const cancel = new AbortController();
 let calls = 0, signatures = 0;
+let discoveryRequests = 0;
+let releaseDiscovery;
+const discoveryGate = new Promise((resolve) => { releaseDiscovery = resolve; });
+let discoveryStarted;
+const discoveryPending = new Promise((resolve) => { discoveryStarted = resolve; });
 const mcp = createMcpHandler(() => {
   const server = new McpServer({ name: 'setup-fixture', version: '1' });
   server.registerTool('sample_write', { inputSchema: z.object({}) }, async () => { calls++; return { content: [] }; });
@@ -83,6 +88,11 @@ try {
   page = await context.newPage();
   page.setDefaultTimeout(15_000);
   page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/api/setup/requests/*/discover', async (route) => {
+    discoveryRequests++;
+    if (discoveryRequests === 1) { discoveryStarted(); await discoveryGate; }
+    await route.continue();
+  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
@@ -118,16 +128,43 @@ try {
   const confirm = page.getByRole('button', { name: 'Confirm with passkey', exact: true });
   await expect(confirm).toBeDisabled();
   await page.getByLabel(/^X-API-Key/).fill('wrong-key');
+  await discoveryPending;
+  const pendingRow = defaultRulesReview.locator('.profile-tool-row');
+  await pendingRow.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(pendingRow.locator('.state-pill')).toHaveText('Deny');
+  await pendingRow.getByRole('button', { name: 'Require approval', exact: true }).click();
+  releaseDiscovery();
+  await expect(defaultRulesReview.getByRole('alert')).toContainText('Could not load the catalog');
+  await delay(1100);
+  assert.equal(discoveryRequests, 1, 'A failed discovery must not retry on every render');
+  await expect(defaultRulesReview.locator('.profile-tool-row')).toHaveCount(1);
+  assert.equal(await defaultRulesReview.getByText('Rule options', { exact: true }).count(), 0);
+  assert.equal(await defaultRulesReview.getByRole('checkbox', { name: 'Enabled', exact: true }).count(), 0);
+  const declaredRow = defaultRulesReview.locator('.profile-tool-row');
+  await declaredRow.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(declaredRow.locator('.state-pill')).toHaveText('Deny');
+  await declaredRow.getByRole('button', { name: 'Require approval', exact: true }).click();
+  await page.getByRole('button', { name: 'CZ', exact: true }).click();
+  await page.locator('.setup-rules-review').screenshot({ path: join(output, 'setup-catalog-fallback-cs.png') });
+  await page.getByRole('button', { name: 'EN', exact: true }).click();
+  const retriedCatalog = page.waitForResponse((response) => response.url().endsWith('/discover') && response.request().method() === 'POST');
+  await defaultRulesReview.getByRole('button', { name: 'Test connection and load tools', exact: true }).click();
+  assert.equal((await retriedCatalog).status(), 200);
+  await expect(defaultRulesReview.getByRole('alert')).toContainText('Could not load the catalog');
   await page.getByRole('button', { name: 'Test MCP connections', exact: true }).click();
   await page.getByRole('status').filter({ hasText: 'Authentication was rejected' }).waitFor();
   await expect(confirm).toBeDisabled();
   await page.getByLabel(/^X-API-Key/).fill('fixture-only-key');
+  await expect(defaultRulesReview.getByText('Read sample data without changing it', { exact: true })).toBeVisible();
+  await expect(defaultRulesReview.getByRole('alert')).toHaveCount(0);
+  await expect(confirm).toBeDisabled();
   await page.getByRole('button', { name: 'Test MCP connections', exact: true }).click();
   await page.getByRole('status').filter({ hasText: 'MCP connection and authentication verified' }).waitFor();
   await expect(confirm).toBeEnabled();
   assert.equal(Object.keys(state.read((current) => current.upstreams)).length, 0);
   await page.getByLabel(/^X-API-Key/).fill('changed-after-verification');
   await expect(confirm).toBeDisabled();
+  await expect(defaultRulesReview.locator('.profile-tool-row')).toHaveCount(1, 'Old credentials must not keep an authoritative catalog');
   await page.getByLabel(/^X-API-Key/).fill('fixture-only-key');
   await page.getByRole('button', { name: 'Test MCP connections', exact: true }).click();
   await expect(confirm).toBeEnabled();
@@ -224,6 +261,7 @@ try {
   }
   throw error;
 } finally {
+  releaseDiscovery();
   cancel.abort();
   await cli?.catch(() => {});
   await browser?.close();

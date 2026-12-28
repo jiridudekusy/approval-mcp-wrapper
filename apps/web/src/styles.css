@@ -1777,6 +1777,8 @@ pre,
   padding: 7px 10px 7px 34px;
 }
 
+.profile-filter-bar .text-action { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
+
 .filter-toggle {
   height: 38px;
   display: flex;
@@ -1944,6 +1946,9 @@ pre,
 .profile-tool-row.overridden {
   background: var(--primary-ultra);
 }
+
+.profile-tool-row > .outcome-segments { margin-left: auto; max-width: 100%; flex-wrap: wrap; }
+.profile-tool-row > .outcome-segments button { height: auto; min-height: 34px; padding: 6px 9px; }
 
 .tool-identity {
   min-width: 0;
@@ -3051,7 +3056,6 @@ pre,
 .matrix-rule-details { flex-basis: 100%; min-width: 0; color: var(--muted); font-size: 12px; }
 .profile-server-body > .matrix-rule-details { padding: 8px 15px; border-top: 1px solid var(--line-soft); }
 .matrix-rule-details summary { cursor: pointer; }
-.matrix-rule-details .check-row { margin-top: 10px; }
 .setup-rules-review { margin-top: 18px; }
 .setup-rules-review > .info-line { font-size: 13px; color: var(--muted); line-height: 1.5; }
 .setup-rule-changes { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 14px; }
@@ -3068,6 +3072,7 @@ pre,
 .profile-rule-source select { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--fg); background: var(--surface); max-width: 100%; }
 .profile-server-body > .info-line { margin: 12px 16px; }
 @media (max-width: 640px) {
+  .profile-tool-row > .outcome-segments button:first-child { flex-basis: 100%; border-right: 0; border-bottom: 1px solid var(--line); }
   .profile-rule-source { width: 100%; }
   .server-default-control { width: 100%; margin-left: 0; }
   .rule-change-head { display: none; }

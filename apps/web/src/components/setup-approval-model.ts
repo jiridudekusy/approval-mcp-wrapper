@@ -148,7 +148,7 @@ export function credentialInputKey(alias: string, field: string): string {
   return field.toLowerCase() === 'authorization' ? alias : JSON.stringify([alias, field.startsWith('env:') || field.startsWith('file:') ? field : field.toLowerCase()]);
 }
 
-interface SetupCredentials { authorization?: string; headers?: Record<string, string>; env?: Record<string, string>; files?: Record<string, string> }
+export interface SetupCredentials { authorization?: string; headers?: Record<string, string>; env?: Record<string, string>; files?: Record<string, string> }
 
 export function warnsAboutPrivateNetwork(item: SetupPlanItem): boolean {
   return item.action !== 'unchanged' &&

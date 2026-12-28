@@ -16,15 +16,22 @@ function RuleSummary({ rule }: { rule: UpstreamDefaultRule | undefined }) {
 }
 
 /** Review is editable through exactly the same draft adapter as Upstreams. */
-export function SetupRulesReview({ item, value, onChange, busy, catalog }: {
+export function SetupRulesReview({ item, value, onChange, busy, catalog, onDiscover, discovering = false, discoveryError = false, discoveryDisabled = false, discoveryHint }: {
   item: SetupPlanItem; value: readonly UpstreamDefaultRule[]; onChange(value: UpstreamDefaultRule[]): void;
   busy: boolean; catalog?: ToolCatalogView | undefined;
+  onDiscover?(): void;
+  discovering?: boolean;
+  discoveryError?: boolean;
+  discoveryDisabled?: boolean;
+  discoveryHint?: string | undefined;
 }) {
   const { t } = useI18n();
   const changes = defaultRuleChanges(item.previousDefaultRules ?? [], value);
   return <div className="setup-rules-review">
     <UpstreamRulesEditor alias={item.alias} {...(item.desired.displayName ? { displayName: item.desired.displayName } : {})}
-      value={value} onChange={onChange} busy={busy} catalog={catalog} />
+      value={value} onChange={onChange} busy={busy} catalog={catalog} refreshing={discovering}
+      discoveryError={discoveryError} discoveryDisabled={discoveryDisabled} discoveryHint={discoveryHint}
+      {...(onDiscover ? { onDiscover } : {})} />
     <p className="info-line">{t('setup.rulesEditable')}</p>
     {changes.length > 0 && <>
       <details className="setup-rule-changes" open>

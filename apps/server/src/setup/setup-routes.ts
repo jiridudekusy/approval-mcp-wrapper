@@ -103,6 +103,11 @@ export async function registerSetupRoutes(
       return setup.verify(requestId(request), { planDigest: body.planDigest, credentials: body.credentials, allowProcessExecution: body.allowProcessExecution });
     });
 
+    scope.post('/api/setup/requests/:id/discover', { bodyLimit: MAX_SETUP_BODY_BYTES }, async (request, reply) => {
+      if (!await authorizeAdmin(request, reply, options.sessions, true)) return reply;
+      return setup.discover(requestId(request), request.body);
+    });
+
     scope.post('/api/setup/requests/:id/approve', { bodyLimit: MAX_SETUP_BODY_BYTES }, async (request, reply) => {
       const session = await authorizeAdmin(request, reply, options.sessions, true);
       if (session === undefined) return reply;

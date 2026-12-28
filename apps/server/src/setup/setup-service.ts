@@ -18,6 +18,7 @@ import {
   parseCredentials,
   parseSetupDeclaration,
   withoutCredentials,
+  MAX_SETUP_UPSTREAMS,
   type SetupDeclaration,
 } from './setup-declaration.js';
 import { SetupError } from './setup-error.js';
@@ -355,7 +356,7 @@ export class SetupService {
   editRules(id: string, input: unknown): Promise<PendingSetupRequest> {
     const parsed = z.object({
       planDigest: z.string(),
-      changes: z.array(z.object({ alias: z.string(), defaultRules: upstreamDefaultRulesSchema }).strict()).max(50)
+      changes: z.array(z.object({ alias: z.string(), defaultRules: upstreamDefaultRulesSchema }).strict()).max(MAX_SETUP_UPSTREAMS)
         .refine((changes) => new Set(changes.map((item) => item.alias)).size === changes.length),
     }).strict().safeParse(input);
     if (!parsed.success) throw new SetupError('input.invalid');
@@ -380,7 +381,7 @@ export class SetupService {
     });
   }
 
-  #enteredCredentials(plan: SetupPlan, value: unknown): Map<string, UpstreamCredentials> {
+  #enteredCredentials(plan: Pick<SetupPlan, 'items'>, value: unknown): Map<string, UpstreamCredentials> {
     const required = new Set(plan.items
       .filter((item) => item.credentials === 'required')
       .map((item) => item.alias));
@@ -405,19 +406,12 @@ export class SetupService {
     return entered;
   }
 
-  /** Explicit admin-triggered network access. Never runs inside the configuration write queue. */
-  async verify(id: string, input: { planDigest: unknown; credentials?: unknown; allowProcessExecution?: unknown }) {
-    const request = this.#pending(id);
-    if (input.planDigest !== approvalDigest(request)) throw new SetupError('setup.plan_mismatch', 409);
-    const reviewedPlan = request.plan;
-    if (request.plan.items.some((item) => item.desired.transport === 'stdio' && item.action !== 'unchanged') && input.allowProcessExecution !== true)
-      throw new SetupError('setup.execution_confirmation_required', 400);
-    const entered = this.#enteredCredentials(request.plan, input.credentials);
+  #prepareConnections(request: SetupRequest, entered: ReadonlyMap<string, UpstreamCredentials>, aliases: readonly string[]) {
     // Snapshot the plan AND the credentials together, before any await. A later
     // edit must never send newly stored credentials to this plan's old address.
-    const prepared = this.#options.state.read((state) => {
+    return this.#options.state.read((state) => {
       if (this.#plan(this.#reviewedDeclaration(request), state).digest !== request.plan.digest) throw new SetupError('setup.plan_stale', 409);
-      return request.plan.items.filter((item) => item.action !== 'unchanged').map((item) => {
+      return request.plan.items.filter((item) => aliases.includes(item.alias)).map((item) => {
         const stored = item.upstreamId === undefined ? undefined : state.upstreams[item.upstreamId] as unknown as Upstream | undefined;
         const declared = request.declaration.upstreams.find((upstream) => upstream.alias === item.alias);
         const credentials = item.credentials === 'keep' && stored?.credentials !== undefined
@@ -431,9 +425,14 @@ export class SetupService {
         } };
       });
     });
+  }
+
+  /** Shared, bounded discovery. It never writes configuration or holds its write queue. */
+  async #probeConnections(request: SetupRequest, prepared: { alias: string; input: McpConnectInput }[]) {
+    const id = request.id;
+    const reviewedPlan = request.plan;
     if (this.#verifying.has(id) || this.#verifying.size >= 2) throw new SetupError('setup.verification_busy', 429);
     this.#verifying.add(id);
-    delete request.verification;
     try {
       const results: ({ alias: string } & ProbeResult)[] = [];
       for (let offset = 0; offset < prepared.length; offset += 4) {
@@ -445,18 +444,56 @@ export class SetupService {
       }
       if (this.#pending(id) !== request) throw new SetupError('setup.request_not_found', 404);
       if (request.plan !== reviewedPlan) throw new SetupError('setup.plan_mismatch', 409);
-      const checkedAt = this.#now();
-      if (results.every((item) => item.status === 'ok')) {
-        request.verification = { id: randomUUID(), credentialDigest: createHash('sha256').update(canonicalJson(Object.fromEntries(entered))).digest('hex'),
-          expiresAt: Math.min(checkedAt.getTime() + 120_000, request.expiresAt.getTime()) };
-      }
-      return { results, checkedAt: checkedAt.toISOString(),
-        ...(request.verification === undefined ? {} : {
-          verificationId: request.verification.id, expiresAt: new Date(request.verification.expiresAt).toISOString(),
-        }) };
+      return { results, checkedAt: this.#now() };
     } finally {
       this.#verifying.delete(id);
     }
+  }
+
+  /** Authenticated review may discover ready connections, including unchanged ones.
+   * This operation can never attest a plan or approve configuration changes. */
+  async discover(id: string, input: unknown) {
+    const parsed = z.object({ planDigest: z.string(), aliases: z.array(z.string()).min(1).max(MAX_SETUP_UPSTREAMS)
+      .refine((aliases) => new Set(aliases).size === aliases.length), credentials: z.unknown().optional(),
+      allowProcessExecution: z.boolean().optional(),
+    }).strict().safeParse(input);
+    if (!parsed.success) throw new SetupError('input.invalid');
+    const request = this.#pending(id);
+    if (parsed.data.planDigest !== approvalDigest(request)) throw new SetupError('setup.plan_mismatch', 409);
+    const items = parsed.data.aliases.map((alias) => {
+      const item = request.plan.items.find((candidate) => candidate.alias === alias);
+      if (item === undefined) throw new SetupError('input.invalid');
+      return item;
+    });
+    if (items.some((item) => item.desired.transport === 'stdio') && parsed.data.allowProcessExecution !== true)
+      throw new SetupError('setup.execution_confirmation_required', 400);
+    const entered = this.#enteredCredentials({ items }, parsed.data.credentials);
+    const result = await this.#probeConnections(request, this.#prepareConnections(request, entered, parsed.data.aliases));
+    return { results: result.results, checkedAt: result.checkedAt.toISOString() };
+  }
+
+  /** Explicit final verification is required even if automatic discovery succeeded. */
+  async verify(id: string, input: { planDigest: unknown; credentials?: unknown; allowProcessExecution?: unknown }) {
+    const request = this.#pending(id);
+    if (input.planDigest !== approvalDigest(request)) throw new SetupError('setup.plan_mismatch', 409);
+    const reviewedPlan = request.plan;
+    const aliases = request.plan.items.filter((item) => item.action !== 'unchanged').map((item) => item.alias);
+    if (request.plan.items.some((item) => aliases.includes(item.alias) && item.desired.transport === 'stdio') && input.allowProcessExecution !== true)
+      throw new SetupError('setup.execution_confirmation_required', 400);
+    const entered = this.#enteredCredentials(request.plan, input.credentials);
+    const prepared = this.#prepareConnections(request, entered, aliases);
+    if (this.#verifying.has(id) || this.#verifying.size >= 2) throw new SetupError('setup.verification_busy', 429);
+    delete request.verification;
+    const { results, checkedAt } = await this.#probeConnections(request, prepared);
+    this.#pending(id);
+    if (request.plan !== reviewedPlan) throw new SetupError('setup.plan_mismatch', 409);
+    if (results.every((item) => item.status === 'ok')) {
+      request.verification = { id: randomUUID(), credentialDigest: createHash('sha256').update(canonicalJson(Object.fromEntries(entered))).digest('hex'),
+        expiresAt: Math.min(checkedAt.getTime() + 120_000, request.expiresAt.getTime()) };
+    }
+    return { results, checkedAt: checkedAt.toISOString(), ...(request.verification === undefined ? {} : {
+      verificationId: request.verification.id, expiresAt: new Date(request.verification.expiresAt).toISOString(),
+    }) };
   }
 
   #applyOperations(

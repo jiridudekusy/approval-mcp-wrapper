@@ -21,7 +21,7 @@ export function defaultRuleTools(rules: readonly UpstreamDefaultRule[], tools: r
 }
 
 /** A draft adapter, not another editor: all controls come from the profile matrix. */
-export function UpstreamRulesEditor({ value, onChange, alias, displayName, catalog, busy = false, refreshing = false, onDiscover, discoveryError = false }: {
+export function UpstreamRulesEditor({ value, onChange, alias, displayName, catalog, busy = false, refreshing = false, onDiscover, discoveryError = false, discoveryDisabled = false, discoveryHint }: {
   value: readonly UpstreamDefaultRule[];
   onChange(value: UpstreamDefaultRule[]): void;
   alias?: string;
@@ -31,6 +31,8 @@ export function UpstreamRulesEditor({ value, onChange, alias, displayName, catal
   refreshing?: boolean;
   onDiscover?(): void;
   discoveryError?: boolean;
+  discoveryDisabled?: boolean;
+  discoveryHint?: string | undefined;
 }) {
   const { t } = useI18n();
   const [limitError, setLimitError] = useState(false);
@@ -44,21 +46,20 @@ export function UpstreamRulesEditor({ value, onChange, alias, displayName, catal
     <h3>{t('upstreams.defaultRules')}</h3>
     <p>{t('upstreams.defaultRulesHint')}</p>
     {value.length === 0 && <p className="info-line">{t('upstreams.emptyDefaultRules')}</p>}
-    {catalog === undefined && <p className="info-line">{t(onDiscover ? 'upstreams.loadRulesCatalog' : 'upstreams.rulesAfterDiscovery')}</p>}
-    {discoveryError && <p className="catalog-error" role="alert">{t('upstreams.discoveryFailed')}</p>}
+    {catalog === undefined && !discoveryError && <p className="info-line">{discoveryHint ?? t(onDiscover ? 'upstreams.loadRulesCatalog' : 'upstreams.rulesAfterDiscovery')}</p>}
+    {discoveryError && <p className="catalog-error" role="alert">{t('upstreams.rulesCatalogFailed')}</p>}
     {limitError && <p className="catalog-error" role="alert">{t('upstreams.ruleLimit')}</p>}
     <ToolRulesMatrix variant="defaults"
       upstreams={[{ id, alias: alias || t('upstreams.newConnection'), ...(displayName ? { displayName } : {}) }]}
       modes={{ [id]: 'custom' }} catalogs={{ [id]: { upstreamId: id, refreshedAt: catalog?.refreshedAt ?? '', tools: defaultRuleTools(value, catalog?.tools) } }}
-      rules={rules} busy={busy} refreshingCatalogs={refreshing} {...(onDiscover ? { onRefreshCatalogs: onDiscover } : {})}
+      rules={rules} busy={busy} refreshingCatalogs={refreshing} refreshDisabled={discoveryDisabled}
+      refreshLabel={t('upstreams.testAndDiscover')} {...(onDiscover ? { onRefreshCatalogs: onDiscover } : {})}
       onSetRule={(_id, tool, outcome) => change(setDefaultRule(value, tool, outcome))}
       onRemoveRule={(rule) => change(setDefaultRule(value, rule.toolName, ''))}
       onSetRules={async (_id, tools, outcome) => change(tools.reduce((current, tool) => setDefaultRule(current, tool, outcome === 'inherit' ? '' : outcome), [...value]))}
-      ruleDetails={(rule) => <details className="matrix-rule-details">
-        <summary>{t('upstreams.ruleOptions')}{rule.enabled === false ? ` · ${t('plugins.disabled')}` : ''}{(rule.predicates?.length ?? 0) > 0 ? ` · ${t('upstreams.conditionalRule')}` : ''}</summary>
-        <label className="check-row"><input type="checkbox" disabled={busy} checked={rule.enabled !== false}
-          onChange={(event) => change(value.map((item, index) => index === Number(rule.id) ? { ...item, enabled: event.target.checked } : item))} /><span>{t('upstreams.ruleEnabled')}</span></label>
-        {(rule.predicates?.length ?? 0) > 0 && <><p>{t('upstreams.preserveConditions')}</p><pre>{JSON.stringify(rule.predicates, null, 2)}</pre></>}
+      ruleDetails={(rule) => (rule.predicates?.length ?? 0) === 0 ? null : <details className="matrix-rule-details">
+        <summary>{t('upstreams.rulePredicates')}{rule.enabled === false ? ` · ${t('upstreams.conditionsNotApplied')}` : ''}</summary>
+        <p>{t('upstreams.preserveConditions')}</p><pre>{JSON.stringify(rule.predicates, null, 2)}</pre>
       </details>}
     />
   </section>;

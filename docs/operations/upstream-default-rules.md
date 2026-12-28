@@ -55,10 +55,29 @@ changing an outcome preserves its conditions. The all-tools rule can be set
 before discovery; unknown stored tool rules are retained even when a catalog
 cannot be loaded.
 
+Each tool row directly offers **Use shared rule / Deny / Require approval /
+Allow**. There is no separate "Enabled" checkbox or "Rule options" panel.
+Choosing the shared rule removes the tool-specific override. Existing disabled
+rules are not silently enabled by opening or saving the editor: their current
+effective fallback remains visible until an operator explicitly chooses a new
+action. Argument conditions, where present, remain available as read-only
+details and are preserved when an outcome changes.
+
 The setup approval page lets the operator edit the proposed rules. It shows a
 before/after comparison (including removals, disabled rules and predicates) and
-the profiles currently inheriting the upstream's defaults. Click **Test MCP
-connections** to obtain the full catalog and to verify the final proposal.
+the profiles currently inheriting the upstream's defaults. During authenticated
+review, it automatically attempts to discover the full catalog for connections
+whose credentials are ready. Missing credentials for one connection do not
+prevent discovery of other ready connections. Local stdio programs require
+explicit process-execution consent first, including unchanged connections.
+
+The matrix's **Test connection and load tools** action retries discovery. A
+failed connection only displays a notice: tools from the declared rules stay
+editable and no proposal is lost. Changed credentials invalidate the displayed
+catalog; failed loads do not retry indefinitely. Discovery never calls tools,
+writes configuration or supplies an approval verification ID.
+
+Click **Test MCP connections** to verify the final proposal before approval.
 Edits only change the pending in-memory proposal, invalidate prior verification,
 and receive a new plan digest. They never write the configured upstream until
 the operator confirms the final, verified proposal with their passkey. A
@@ -101,6 +120,12 @@ Authenticated admin APIs:
   This admin-only, CSRF-protected endpoint edits a pending proposal, not stored
   configuration. Old digests and stale proposals are rejected. Only default
   rules can be edited; addresses, credentials and profile membership cannot.
+- `POST /api/setup/requests/:id/discover` accepts `planDigest`, selected
+  `aliases`, and any required `credentials` for those aliases. Stdio targets
+  also require `allowProcessExecution: true`. It is admin-only and
+  CSRF-protected, uses the same address/credential checks and bounded probes
+  as final verification, and may discover unchanged connections too. Its
+  catalogs are never exposed to the setup requester or added to stored state.
 
 All writes require an admin session and CSRF protection. Deleting a profile or
 upstream also removes its bindings. Across assigned profiles, the existing
