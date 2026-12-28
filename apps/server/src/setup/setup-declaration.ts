@@ -1,6 +1,6 @@
 import { isValidUpstreamAlias } from '@approval-mcp/gateway';
 import type { UpstreamCredentials } from '@approval-mcp/upstream';
-import type { StdioUpstreamConfig } from '@approval-mcp/contracts';
+import type { StdioUpstreamConfig, UpstreamDefaultRule } from '@approval-mcp/contracts';
 import { stdioConfigSchema, stdioCredentialsSchema, configFileNameSchema } from '@approval-mcp/upstream';
 
 import {
@@ -9,6 +9,7 @@ import {
   MAX_DISPLAY_NAME_LENGTH,
   optionalText,
   upstreamMetadata,
+  upstreamDefaultRulesSchema,
 } from '../admin/upstream-validation.js';
 import { SELF_UPSTREAM_ALIAS } from '../self-mcp-tools.js';
 import { SetupError } from './setup-error.js';
@@ -28,6 +29,7 @@ const UPSTREAM_KEYS = new Set([
   'credentialsRequired', 'credentials',
   'credentialFields',
   'transport', 'stdio',
+  'defaultRules',
 ]);
 
 export interface SetupUpstreamDeclaration {
@@ -39,6 +41,7 @@ export interface SetupUpstreamDeclaration {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
+  defaultRules?: UpstreamDefaultRule[];
   credentialsRequired: boolean;
   credentials?: UpstreamCredentials;
   credentialFields?: string[];
@@ -154,6 +157,8 @@ function parseUpstream(value: unknown): SetupUpstreamDeclaration {
   const displayName = optionalText(input['displayName'], MAX_DISPLAY_NAME_LENGTH);
   const description = optionalText(input['description'], MAX_DESCRIPTION_LENGTH);
   const metadata = upstreamMetadata(input['metadata']);
+  const defaultRules = input['defaultRules'] === undefined ? undefined : upstreamDefaultRulesSchema.safeParse(input['defaultRules']);
+  if (defaultRules !== undefined && !defaultRules.success) invalid();
   if (displayName === invalidInput || description === invalidInput || metadata === invalidInput) {
     invalid();
   }
@@ -176,6 +181,7 @@ function parseUpstream(value: unknown): SetupUpstreamDeclaration {
     ...(displayName === undefined ? {} : { displayName }),
     ...(description === undefined ? {} : { description }),
     ...(metadata === undefined ? {} : { metadata }),
+    ...(defaultRules?.success ? { defaultRules: defaultRules.data } : {}),
     credentialsRequired: credentialsRequired || credentials !== undefined || credentialFields !== undefined,
     ...(credentials === undefined ? {} : { credentials }),
     ...(credentialFields === undefined ? {} : { credentialFields }),

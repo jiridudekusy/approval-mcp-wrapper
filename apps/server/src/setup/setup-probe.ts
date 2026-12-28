@@ -6,7 +6,7 @@ import {
 } from '@approval-mcp/upstream';
 
 export type ProbeFailure = 'auth_required' | 'address_blocked' | 'timeout' | 'connection_failed';
-export type ProbeResult = { status: 'ok'; toolCount: number } | { status: 'error'; code: ProbeFailure };
+export type ProbeResult = { status: 'ok'; toolCount: number; tools?: { name: string; description?: string }[] } | { status: 'error'; code: ProbeFailure };
 
 /** No tools are invoked. Bound initialization, discovery, and cleanup independently. */
 export async function probeMcp(
@@ -24,7 +24,11 @@ export async function probeMcp(
       throw controller.signal.reason;
     }
     const catalog = await connected.listTools();
-    return { status: 'ok', toolCount: catalog.tools.length };
+    // Only the authenticated admin verification receives this catalog. Never
+    // forward raw schemas, responses or credentials to a setup requester.
+    return { status: 'ok', toolCount: catalog.tools.length, tools: catalog.tools.map((tool) => ({
+      name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }),
+    })) };
   })();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {

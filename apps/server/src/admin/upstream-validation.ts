@@ -1,4 +1,4 @@
-import type { Upstream } from '@approval-mcp/contracts';
+import type { Upstream, UpstreamDefaultRule, JsonValue } from '@approval-mcp/contracts';
 import { stdioConfigSchema, stdioCredentialPatchSchema } from '@approval-mcp/upstream';
 import { z } from 'zod';
 
@@ -11,6 +11,25 @@ const MAX_METADATA_VALUE_LENGTH = 500;
 const METADATA_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 const FORBIDDEN_METADATA_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const invalidInput = Symbol('invalidInput');
+
+export const upstreamDefaultRulesSchema = z.array(z.object({
+  toolName: z.string().min(1).max(256).optional(),
+  outcome: z.enum(['allow', 'deny', 'require_approval']),
+  predicates: z.array(z.object({
+    path: z.string().min(1).max(512),
+    operator: z.enum(['equals', 'exists', 'in', 'startsWith']),
+    value: z.json().optional(),
+  }).strict()).max(20).default([]),
+  enabled: z.boolean().default(true),
+}).strict()).max(500).refine((rules) =>
+  new Set(rules.map((rule) => rule.toolName ?? null)).size === rules.length,
+).refine((rules) => JSON.stringify(rules).length <= 128 * 1024)
+  .transform((rules): UpstreamDefaultRule[] => rules.map((rule) => ({
+    ...(rule.toolName === undefined ? {} : { toolName: rule.toolName }),
+    outcome: rule.outcome, enabled: rule.enabled,
+    predicates: rule.predicates.map((predicate) => ({ path: predicate.path, operator: predicate.operator,
+      ...(predicate.value === undefined ? {} : { value: predicate.value as JsonValue }) })),
+  })));
 
 export function optionalText(value: unknown, maxLength: number) {
   if (value === undefined || value === null) return undefined;

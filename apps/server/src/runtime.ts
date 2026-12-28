@@ -55,6 +55,7 @@ import type {
   PolicyId,
   Profile,
   ProfileRule,
+  ProfileUpstream,
   TokenProfileAssignment,
   Upstream,
 } from '@approval-mcp/contracts';
@@ -219,6 +220,8 @@ const policiesFor = (
     toolName,
     profiles: profiles(),
     rules: profileRules(),
+    upstreams: stateStore.read((state) => Object.values(state.upstreams)) as unknown as Upstream[],
+    upstreamBindings: stateStore.read((state) => Object.values(state.profileUpstreams)) as unknown as ProfileUpstream[],
     assignments: profileAssignments(),
   });
   return [
@@ -436,6 +439,8 @@ const catalogFor = async (
       toolName: source.tool.name,
       profiles: profiles(),
       rules: profileRules(),
+      upstreams: stateStore.read((state) => Object.values(state.upstreams)) as unknown as Upstream[],
+      upstreamBindings: stateStore.read((state) => Object.values(state.profileUpstreams)) as unknown as ProfileUpstream[],
       assignments: profileAssignments(),
     });
     const matchingDirect = directPolicies().filter(

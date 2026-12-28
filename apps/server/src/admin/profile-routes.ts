@@ -8,6 +8,7 @@ import type {
   ProfileId,
   ProfileRule,
   ProfileRuleId,
+  ProfileUpstream,
   TokenProfileAssignment,
   TokenProfileAssignmentId,
   UpstreamId,
@@ -21,10 +22,13 @@ import {
   MIN_TOOL_CALL_TIMEOUT_SECONDS,
 } from '@approval-mcp/contracts';
 import type { ConfigStateStore, StateEvent, StateOperation } from '@approval-mcp/state-store';
+import { countEffectiveProfileRules } from '@approval-mcp/policy';
+import type { Upstream } from '@approval-mcp/contracts';
 import type { FastifyInstance } from 'fastify';
 
 import type { SessionService } from '../session-store.js';
 import { authorizeAdmin } from './authorization.js';
+import { registerProfileUpstreamRoutes } from './profile-upstream-routes.js';
 import { SELF_TOOLS, SELF_UPSTREAM_ID } from '../self-mcp-tools.js';
 
 function validRuleTarget(state: ConfigStateStore, upstreamId: string, toolName?: string): boolean {
@@ -190,6 +194,10 @@ export async function registerProfileRoutes(
   options: { sessions: SessionService; state: ConfigStateStore; onVisibilityChanged?(): void },
 ): Promise<void> {
   await initializeProfiles(options.state);
+  await registerProfileUpstreamRoutes(app, options);
+  const customRulesAllowed = (profileId: string, upstreamId: string) => options.state.read((state) =>
+    !(Object.values(state.profileUpstreams) as unknown as ProfileUpstream[]).some((binding) =>
+      binding.profileId === profileId && binding.upstreamId === upstreamId && binding.mode !== 'custom'));
   app.get('/api/admin/self/tools', async (request, reply) => {
     if (!await authorizeAdmin(request, reply, options.sessions, false)) return;
     return {
@@ -219,9 +227,14 @@ export async function registerProfileRoutes(
       (Object.values(state.profiles) as unknown as Profile[])
         .map((profile) => ({
           ...profile,
-          ruleCount: Object.values(state.profileRules).filter(
-            (value) => (value as { profileId?: unknown }).profileId === profile.id,
-          ).length,
+          upstreamModes: Object.fromEntries((Object.values(state.profileUpstreams) as unknown as ProfileUpstream[])
+            .filter((binding) => binding.profileId === profile.id).map((binding) => [binding.upstreamId, binding.mode])),
+          upstreamModeVersions: Object.fromEntries((Object.values(state.profileUpstreams) as unknown as ProfileUpstream[])
+            .filter((binding) => binding.profileId === profile.id).map((binding) => [binding.upstreamId, binding.version])),
+          ruleCount: countEffectiveProfileRules({ profileId: profile.id,
+            rules: Object.values(state.profileRules) as unknown as ProfileRule[],
+            upstreams: Object.values(state.upstreams) as unknown as Upstream[],
+            upstreamBindings: Object.values(state.profileUpstreams) as unknown as ProfileUpstream[] }),
           tokenCount: Object.values(state.tokenProfileAssignments).filter(
             (value) => (value as { profileId?: unknown }).profileId === profile.id,
           ).length,
@@ -334,7 +347,8 @@ export async function registerProfileRoutes(
       const profile = state.profiles[id] as unknown as Profile | undefined;
       const ruleIds = Object.entries(state.profileRules).filter(([, value]) => (value as { profileId?: unknown }).profileId === id).map(([key]) => key);
       const assignmentIds = Object.entries(state.tokenProfileAssignments).filter(([, value]) => (value as { profileId?: unknown }).profileId === id).map(([key]) => key);
-      return profile === undefined ? undefined : { profile, ruleIds, assignmentIds };
+      const bindingIds = Object.entries(state.profileUpstreams).filter(([, value]) => (value as { profileId?: unknown }).profileId === id).map(([key]) => key);
+      return profile === undefined ? undefined : { profile, ruleIds, assignmentIds, bindingIds };
     });
     if (deletion === undefined) return reply.code(404).send({ error: { code: 'profile.not_found', message: 'Profile not found', requestId: request.id } });
     if (deletion.profile.isDefault) return reply.code(409).send({ error: { code: 'profile.default_required', message: 'Choose another default profile first', requestId: request.id } });
@@ -344,6 +358,7 @@ export async function registerProfileRoutes(
       operations: [
         ...deletion.ruleIds.map((ruleId) => ({ type: 'record.deleted' as const, collection: 'profileRules' as const, id: ruleId })),
         ...deletion.assignmentIds.map((assignmentId) => ({ type: 'record.deleted' as const, collection: 'tokenProfileAssignments' as const, id: assignmentId })),
+        ...deletion.bindingIds.map((bindingId) => ({ type: 'record.deleted' as const, collection: 'profileUpstreams' as const, id: bindingId })),
         { type: 'record.deleted', collection: 'profiles', id },
       ],
     });
@@ -389,6 +404,7 @@ export async function registerProfileRoutes(
       return reply.code(400).send({ error: { code: 'input.invalid', message: 'Invalid bulk profile rules', requestId: request.id } });
     }
     const toolNames = [...new Set(body.toolNames as string[])];
+    if (!customRulesAllowed(id, body.upstreamId)) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'Switch this upstream to custom rules first', requestId: request.id } });
     const existing = options.state.read(
       (state) => Object.values(state.profileRules) as unknown as ProfileRule[],
     );
@@ -447,6 +463,7 @@ export async function registerProfileRoutes(
     ) {
       return reply.code(400).send({ error: { code: 'input.invalid', message: 'Invalid profile rule', requestId: request.id } });
     }
+    if (!customRulesAllowed(id, body.upstreamId)) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'Switch this upstream to custom rules first', requestId: request.id } });
     const existing = options.state.read((state) =>
       (Object.values(state.profileRules) as unknown as ProfileRule[]).find(
         (rule) => rule.profileId === id && rule.upstreamId === body.upstreamId && rule.toolName === body.toolName,
@@ -475,6 +492,8 @@ export async function registerProfileRoutes(
     if (!await authorizeAdmin(request, reply, options.sessions, true)) return;
     const { id } = request.params as { id: string };
     if (options.state.read((state) => state.profileRules[id]) === undefined) return reply.code(404).send({ error: { code: 'profile_rule.not_found', message: 'Profile rule not found', requestId: request.id } });
+    const rule = options.state.read((state) => state.profileRules[id]) as unknown as ProfileRule;
+    if (!customRulesAllowed(rule.profileId, rule.upstreamId)) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'Switch this upstream to custom rules first', requestId: request.id } });
     await mutate({ type: 'record.deleted', collection: 'profileRules', id });
     return reply.code(204).send();
   });

@@ -7,6 +7,13 @@ import { buildRequest, buildRequestFromSources, readDeclarationText, runSetup } 
 
 const SECRET = 'secret-token-123';
 const CLIENT_TOKEN = 'amcp_client-token';
+
+it('preserves upstream default rules when resolving credential references', () => {
+  const defaultRules = [{ toolName: 'read', outcome: 'allow' }, { toolName: 'write', outcome: 'require_approval' }];
+  const result = buildRequest(JSON.stringify({ source: 'rules-workspace', upstreams: [{ alias: 'sample',
+    url: 'https://example.test/mcp', defaultRules, credentials: { authorization: { env: 'TOKEN' } } }] }), { TOKEN: SECRET });
+  assert.deepEqual(result.body.upstreams[0].defaultRules, defaultRules);
+});
 const declaration = JSON.stringify({
   source: 'ws',
   upstreams: [

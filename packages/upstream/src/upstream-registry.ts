@@ -48,6 +48,11 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown upstream error';
 }
 
+function connectionConfiguration(upstream: Upstream): string {
+  const { defaultRules: _rules, version: _version, updatedAt: _updated, ...configuration } = upstream;
+  return JSON.stringify(Object.fromEntries(Object.entries(configuration).sort(([left], [right]) => left.localeCompare(right))));
+}
+
 export class UpstreamRegistry extends EventEmitter {
   readonly #upstreams = new Map<UpstreamId, Upstream>();
   readonly #connections = new Map<UpstreamId, McpConnection>();
@@ -82,12 +87,22 @@ export class UpstreamRegistry extends EventEmitter {
    */
   syncUpstreams(load: () => readonly Upstream[]): Promise<void> {
     const run = this.#reconfiguration.then(async () => {
+      const next = load();
+      // Shared-rule edits affect gateway policy, not the upstream connection.
+      // Keep live calls, subprocesses and their catalogs intact in that case.
+      if (next.length === this.#upstreams.size && next.every((upstream) => {
+        const previous = this.#upstreams.get(upstream.id);
+        return previous !== undefined && connectionConfiguration(previous) === connectionConfiguration(upstream);
+      })) {
+        for (const upstream of next) this.#upstreams.set(upstream.id, upstream);
+        return;
+      }
       // Install the new configuration before closing the old connections, so a
       // call that reconnects meanwhile already uses the new settings.
       this.#upstreams.clear();
       this.#catalogs.clear();
       this.#health.clear();
-      for (const upstream of load()) {
+      for (const upstream of next) {
         this.#upstreams.set(upstream.id, upstream);
       }
       await this.close();

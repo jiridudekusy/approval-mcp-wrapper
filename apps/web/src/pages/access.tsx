@@ -3,12 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { ActiveGrants, type GrantView } from '../components/active-grants.js';
 import { ProfileManager, type ProfileView } from '../components/profile-manager.js';
+import type { ProfileUpstreamView } from '../components/profile-matrix.js';
 import { TokenForm } from '../components/token-form.js';
 import { useI18n } from '../i18n/i18n.js';
 import { useDialogLifecycle } from '../hooks/use-dialog-lifecycle.js';
 
 interface TokenView { id: string; label: string; version: number; canManageApprovalMcp?: boolean; revokedAt?: string; profileIds: string[]; authKind?: 'oauth'; expiresAt?: string }
-interface UpstreamView { id: string; alias: string; displayName?: string }
+type UpstreamView = ProfileUpstreamView;
 const SELF_UPSTREAM = { id: 'approval-mcp-self', alias: 'approval_mcp', displayName: 'Approval MCP' };
 
 export function Access({ csrfToken }: { csrfToken: string }) {

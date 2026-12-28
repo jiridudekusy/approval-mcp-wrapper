@@ -3,9 +3,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { I18nProvider } from '../i18n/i18n.js';
-import { ProfileMatrix, updateVisibleSelection } from './profile-matrix.js';
+import { ProfileMatrix, profileToolOutcome, profileUpstreamMode, updateVisibleSelection } from './profile-matrix.js';
 
 describe('profile tool matrix', () => {
+  it('distinguishes live defaults, independent customizations, and unused connections', () => {
+    const upstream = { id: 'mail', defaultRules: [{ outcome: 'require_approval' as const, predicates: [], enabled: true }] };
+    const rules = [{ id: 'custom', profileId: 'p', upstreamId: 'mail', outcome: 'allow' as const }];
+    expect(profileUpstreamMode('mail', [], {})).toBe('disabled');
+    expect(profileUpstreamMode('mail', rules, {})).toBe('custom');
+    expect(profileToolOutcome(upstream, rules, 'inherit', 'read')).toBe('require_approval');
+    expect(profileToolOutcome(upstream, rules, 'custom', 'read')).toBe('allow');
+    expect(profileToolOutcome(upstream, rules, 'disabled', 'read')).toBeUndefined();
+  });
   it('removes only tools visible under the active filter', () => {
     expect([...updateVisibleSelection(new Set(['visible', 'hidden']), ['visible'], false)]).toEqual(['hidden']);
   });

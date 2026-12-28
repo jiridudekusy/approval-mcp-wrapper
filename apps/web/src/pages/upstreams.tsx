@@ -140,10 +140,13 @@ export function Upstreams({ csrfToken }: { csrfToken: string }) {
               {item.pluginId !== undefined && item.pluginVersion !== undefined && <span><Icon name="chip" />{item.pluginId} · {item.pluginVersion}</span>}
             </div>
             <div className="upstream-actions">
-              <button className="secondary-button" type="button" onClick={() => setEditingId(editingId === item.id ? undefined : item.id)}>{editingId === item.id ? t('common.close') : t('upstreams.edit')}</button>
+              <button className="secondary-button" type="button" onClick={() => {
+                setEditingId(editingId === item.id ? undefined : item.id);
+                if (editingId !== item.id && catalogs[item.id] === undefined && !loading[item.id]) void discover(item.id);
+              }}>{editingId === item.id ? t('common.close') : t('upstreams.edit')}</button>
               <button className="danger-link" type="button" onClick={() => void prepareDelete(item)}>{t('upstreams.remove')}</button>
             </div>
-            {editingId === item.id && <UpstreamEditForm upstream={item} plugins={plugins} csrfToken={csrfToken} onCancel={() => setEditingId(undefined)} onSaved={() => { setEditingId(undefined); void refresh(); }} />}
+            {editingId === item.id && <UpstreamEditForm upstream={item} plugins={plugins} csrfToken={csrfToken} catalog={catalogs[item.id]} discovering={loading[item.id] === true} discoveryError={errors[item.id] !== undefined} onDiscover={() => void discover(item.id)} onCancel={() => setEditingId(undefined)} onSaved={() => { setEditingId(undefined); void refresh(); }} />}
             {deleting?.upstream.id === item.id && <UpstreamDeleteConfirmation alias={item.alias} impact={deleting.impact} busy={deleting.busy} error={deleting.error} onCancel={() => setDeleting(undefined)} onConfirm={() => void confirmDelete()} />}
             <ToolCatalogPanel tools={catalogs[item.id]?.tools} loading={loading[item.id] === true} error={errors[item.id]} onDiscover={() => void discover(item.id)} />
           </article>

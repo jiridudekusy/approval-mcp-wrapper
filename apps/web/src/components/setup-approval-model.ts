@@ -1,9 +1,11 @@
+import type { UpstreamDefaultRule } from '@approval-mcp/contracts';
+
 export type SetupAction = 'create' | 'update' | 'unchanged';
 export type SetupCredentialPlan = 'none' | 'provided' | 'keep' | 'required' | 'remove';
 export type SetupField =
   | 'url' | 'allowPrivateNetwork' | 'displayName' | 'description'
-  | 'metadata' | 'credentials' | 'stdio';
-export type SetupValueField = Exclude<SetupField, 'credentials'>;
+  | 'metadata' | 'credentials' | 'stdio' | 'defaultRules';
+export type SetupValueField = Exclude<SetupField, 'credentials' | 'defaultRules'>;
 
 export interface SetupUpstreamValues {
   url: string;
@@ -13,6 +15,7 @@ export interface SetupUpstreamValues {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
+  defaultRules?: UpstreamDefaultRule[];
 }
 
 export interface SetupPlanItem {
@@ -27,6 +30,17 @@ export interface SetupPlanItem {
   configFiles?: { name: string; status: 'provided' | 'keep' | 'required' | 'remove' }[];
   /** The address an URL change replaces; only the authenticated approval view carries it. */
   previousUrl?: string;
+  previousDefaultRules?: UpstreamDefaultRule[];
+  inheritingProfiles?: { id: string; name: string }[];
+}
+
+export function defaultRuleChanges(before: readonly UpstreamDefaultRule[], after: readonly UpstreamDefaultRule[]) {
+  const keys = new Set([...before, ...after].map((rule) => rule.toolName));
+  return [...keys].flatMap((toolName) => {
+    const previous = before.find((rule) => rule.toolName === toolName);
+    const next = after.find((rule) => rule.toolName === toolName);
+    return JSON.stringify(previous) === JSON.stringify(next) ? [] : [{ toolName, before: previous, after: next }];
+  });
 }
 
 export interface SetupRequestView {

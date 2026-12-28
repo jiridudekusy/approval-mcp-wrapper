@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import type { ProfileUpstreamMode, UpstreamDefaultRule } from '@approval-mcp/contracts';
 
 import { api } from '../api/client.js';
 import { useI18n } from '../i18n/i18n.js';
 import { Icon } from './icon.js';
 import type { ToolCatalogView } from './tool-catalog.js';
 import { runProfileMutation } from './profile-manager-actions.js';
-import { ProfileMatrix, type ProfileRuleView, type RuleOutcome } from './profile-matrix.js';
+import { ProfileMatrix, profileToolOutcome, profileUpstreamMode, type ProfileRuleView, type RuleOutcome, type ProfileUpstreamView } from './profile-matrix.js';
 
-export interface ProfileView { id: string; name: string; isDefault: boolean; approvalTimeoutSeconds: number; toolCallTimeoutSeconds: number; ruleCount: number; tokenCount: number; version: number }
+export interface ProfileView { id: string; name: string; isDefault: boolean; approvalTimeoutSeconds: number; toolCallTimeoutSeconds: number; ruleCount: number; tokenCount: number; version: number; upstreamModes?: Record<string, ProfileUpstreamMode>; upstreamModeVersions?: Record<string, number> }
 export interface ProfileTokenView { id: string; label: string; version: number; profileIds: string[]; canManageApprovalMcp?: boolean; revokedAt?: string; authKind?: 'oauth'; expiresAt?: string }
 
-export function effectiveOutcomeCounts(upstreams: readonly { id: string }[], catalogs: Readonly<Record<string, ToolCatalogView | undefined>>, rules: readonly ProfileRuleView[]) {
+export function effectiveOutcomeCounts(upstreams: readonly { id: string; defaultRules?: readonly UpstreamDefaultRule[] }[], catalogs: Readonly<Record<string, ToolCatalogView | undefined>>, rules: readonly ProfileRuleView[], modes: Readonly<Record<string, ProfileUpstreamMode>> = {}) {
   const counts = { allow: 0, deny: 0, require_approval: 0 };
   for (const upstream of upstreams) {
-    const serverRule = rules.find((rule) => rule.upstreamId === upstream.id && rule.toolName === undefined);
     for (const tool of catalogs[upstream.id]?.tools ?? []) {
-      const effective = rules.find((rule) => rule.upstreamId === upstream.id && rule.toolName === tool.name)?.outcome ?? serverRule?.outcome;
+      const effective = profileToolOutcome(upstream, rules, profileUpstreamMode(upstream.id, rules, modes), tool.name);
       if (effective !== undefined) counts[effective] += 1;
     }
   }
@@ -27,7 +27,7 @@ export function ProfileManager({ mode, csrfToken, profiles, tokens, upstreams, o
   csrfToken: string;
   profiles: readonly ProfileView[];
   tokens: readonly ProfileTokenView[];
-  upstreams: readonly { id: string; alias: string; displayName?: string }[];
+  upstreams: readonly ProfileUpstreamView[];
   onChanged(): void;
   onTokenRotated?(plaintext: string): void;
 }) {
@@ -154,7 +154,7 @@ export function ProfileManager({ mode, csrfToken, profiles, tokens, upstreams, o
     })}
   </div>;
 
-  const counts = effectiveOutcomeCounts(upstreams, catalogs, rules);
+  const counts = effectiveOutcomeCounts(upstreams, catalogs, rules, selectedProfile?.upstreamModes);
   const approvalTimeoutSeconds = Number(approvalTimeoutDraft);
   const approvalTimeoutValid = approvalTimeoutDraft.trim() !== '' &&
     Number.isInteger(approvalTimeoutSeconds) &&
@@ -186,9 +186,9 @@ export function ProfileManager({ mode, csrfToken, profiles, tokens, upstreams, o
         <button className="primary compact" type="button" disabled={busy || !approvalTimeoutValid || !timeoutValid || (approvalTimeoutSeconds === selectedProfile.approvalTimeoutSeconds && timeoutSeconds === selectedProfile.toolCallTimeoutSeconds)} onClick={() => void mutate(() => api(`/api/admin/profiles/${selectedProfile.id}`, { method: 'PUT', body: JSON.stringify({ version: selectedProfile.version, approvalTimeoutSeconds, toolCallTimeoutSeconds: timeoutSeconds }) }, csrfToken))}>{t('common.save')}</button>
       </section>
       {selectedProfile.isDefault && <p className="info-line"><Icon name="info" />{t('profiles.defaultExplanation')}</p>}
-      {rules.length === 0 && <p className="info-banner"><Icon name="info" />{t('profiles.noRules')}</p>}
+      {rules.length === 0 && !Object.values(selectedProfile.upstreamModes ?? {}).includes('inherit') && <p className="info-banner"><Icon name="info" />{t('profiles.noRules')}</p>}
       {confirmDelete && <div className="delete-profile-confirm" role="alertdialog"><div><strong>{t('profiles.remove')} “{selectedProfile.name}”?</strong><p>{selectedProfile.ruleCount} {t('profiles.rules')} · {selectedProfile.tokenCount} {t('profiles.agents')}</p></div><button type="button" onClick={() => setConfirmDelete(false)}>{t('common.cancel')}</button><button className="danger-button" type="button" disabled={busy} onClick={() => void mutate(async () => { await api(`/api/admin/profiles/${selectedProfile.id}`, { method: 'DELETE', body: JSON.stringify({ version: selectedProfile.version }) }, csrfToken); setSelectedId(defaultProfile?.id ?? ''); setConfirmDelete(false); }, false)}>{t('profiles.remove')}</button></div>}
-      <ProfileMatrix key={selectedProfile.id} upstreams={upstreams} catalogs={catalogs} rules={rules} busy={busy} refreshingCatalogs={refreshingCatalogs} onRefreshCatalogs={() => { void refreshCatalogs(); }} onSetRule={(upstreamId, toolName, outcome) => void mutate(() => api(`/api/admin/profiles/${selectedProfile.id}/rules`, { method: 'PUT', body: JSON.stringify({ upstreamId, ...(toolName ? { toolName } : {}), outcome }) }, csrfToken))} onSetRules={(upstreamId, toolNames, outcome) => mutate(() => api(`/api/admin/profiles/${selectedProfile.id}/rules/bulk`, { method: 'PUT', body: JSON.stringify({ upstreamId, toolNames, outcome }) }, csrfToken))} onRemoveRule={(rule) => void mutate(() => api(`/api/admin/profile-rules/${rule.id}`, { method: 'DELETE' }, csrfToken))} />
+      <ProfileMatrix key={selectedProfile.id} modes={selectedProfile.upstreamModes} onSetMode={(upstreamId, mode) => mutate(() => api(`/api/admin/profiles/${selectedProfile.id}/upstreams/${upstreamId}`, { method: 'PUT', body: JSON.stringify({ mode, version: selectedProfile.upstreamModeVersions?.[upstreamId] ?? 0 }) }, csrfToken))} upstreams={upstreams} catalogs={catalogs} rules={rules} busy={busy} refreshingCatalogs={refreshingCatalogs} onRefreshCatalogs={() => { void refreshCatalogs(); }} onSetRule={(upstreamId, toolName, outcome) => void mutate(() => api(`/api/admin/profiles/${selectedProfile.id}/rules`, { method: 'PUT', body: JSON.stringify({ upstreamId, ...(toolName ? { toolName } : {}), outcome }) }, csrfToken))} onSetRules={(upstreamId, toolNames, outcome) => mutate(() => api(`/api/admin/profiles/${selectedProfile.id}/rules/bulk`, { method: 'PUT', body: JSON.stringify({ upstreamId, toolNames, outcome }) }, csrfToken))} onRemoveRule={(rule) => void mutate(() => api(`/api/admin/profile-rules/${rule.id}`, { method: 'DELETE' }, csrfToken))} />
     </div>}
   </div>;
 }

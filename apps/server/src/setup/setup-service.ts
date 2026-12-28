@@ -5,7 +5,11 @@ import type {
   JsonValue,
   Upstream,
   UpstreamId,
+  UpstreamDefaultRule,
+  Profile,
+  ProfileUpstream,
 } from '@approval-mcp/contracts';
+import { z } from 'zod';
 import type { ConfigState, ConfigStateStore, StateOperation } from '@approval-mcp/state-store';
 import type { CredentialVault, UpstreamCredentials } from '@approval-mcp/upstream';
 import { mergeStdioCredentials } from '@approval-mcp/upstream';
@@ -19,6 +23,7 @@ import {
 import { SetupError } from './setup-error.js';
 import { probeMcp, type ProbeResult } from './setup-probe.js';
 import type { McpConnectInput } from '@approval-mcp/upstream';
+import { upstreamDefaultRulesSchema } from '../admin/upstream-validation.js';
 import {
   canonicalJson,
   computeSetupPlan,
@@ -61,7 +66,7 @@ export interface SetupResult {
 }
 
 /** On the approval page, an URL change also shows the address being replaced. */
-export type PendingPlanItem = SetupPlanItem & { previousUrl?: string };
+export type PendingPlanItem = SetupPlanItem & { previousUrl?: string; inheritingProfiles: { id: string; name: string }[] };
 
 export interface PendingSetupRequest {
   id: string;
@@ -82,9 +87,12 @@ interface SetupRequest {
   requester: SetupRequester;
   /**
    * SHA-256 of the complete submitted input, credentials included. A pending
-   * request never changes; only an identical submission may reuse it.
+   * submitted declaration never changes; only an identical submission may reuse it.
    */
   inputDigest: string;
+  submittedPlanDigest: string;
+  /** Admin-only policy edits. The requester's original declaration stays immutable. */
+  ruleOverrides: Map<string, UpstreamDefaultRule[]>;
   status: SetupRequestStatus;
   createdAt: Date;
   /** Approval deadline while pending; removal time once decided. */
@@ -118,9 +126,10 @@ export interface SetupServiceOptions {
 
 /**
  * What the admin's approval is bound to: the plan they reviewed and the request
- * it belongs to. A request never changes, and different credentials always make
- * a new request, so a digest shown for one request cannot approve another one
- * that carries the same plan with other secrets.
+ * it belongs to. Only an authenticated admin can edit a proposal's rules,
+ * producing a new digest and invalidating verification. Different submitted
+ * credentials always make a new request, so a digest cannot approve another
+ * request carrying the same plan with other secrets.
  */
 function approvalDigest(request: { id: string; plan: SetupPlan }): string {
   return createHash('sha256')
@@ -152,6 +161,7 @@ function buildUpstream(input: {
     url: desired.url,
     ...(desired.transport === 'stdio' ? { transport: 'stdio', stdio: desired.stdio! } : {}),
     allowPrivateNetwork: desired.allowPrivateNetwork,
+    defaultRules: desired.defaultRules ?? [],
     ...(desired.displayName === undefined ? {} : { displayName: desired.displayName }),
     ...(desired.description === undefined ? {} : { description: desired.description }),
     ...(desired.metadata === undefined ? {} : { metadata: desired.metadata }),
@@ -193,6 +203,13 @@ export class SetupService {
         ? undefined
         : this.#options.credentialVault.decrypt(upstream.id, upstream.credentials),
     });
+  }
+
+  #reviewedDeclaration(request: SetupRequest, overrides = request.ruleOverrides): SetupDeclaration {
+    return { ...request.declaration, upstreams: request.declaration.upstreams.map((item) => {
+      const defaultRules = overrides.get(item.alias);
+      return defaultRules === undefined ? item : { ...item, defaultRules };
+    }) };
   }
 
   #prune(): void {
@@ -260,9 +277,10 @@ export class SetupService {
       // Submitting exactly the same input again (for example a retried CLI run)
       // reuses its pending request instead of taking another slot. Any other
       // input, including different credentials, becomes a new request, so the
-      // content behind a request the admin reviewed never changes.
+      // a requester cannot change content the admin is reviewing. Admin-only
+      // rule edits retain this original submission's idempotency key.
       const repeated = own.find((request) =>
-        request.inputDigest === inputDigest && request.plan.digest === plan.digest);
+        request.inputDigest === inputDigest && request.submittedPlanDigest === plan.digest);
       if (repeated !== undefined) return this.#pendingResult(repeated);
       if (own.length >= MAX_PENDING_SETUP_REQUESTS_PER_TOKEN) {
         throw new SetupError('setup.too_many_pending', 429);
@@ -271,6 +289,8 @@ export class SetupService {
         id: randomUUID(),
         requester,
         inputDigest,
+        submittedPlanDigest: plan.digest,
+        ruleOverrides: new Map(),
         status: 'pending',
         createdAt: now,
         expiresAt,
@@ -308,8 +328,11 @@ export class SetupService {
   /** The full plan for the admin's approval page. */
   pending(id: string): PendingSetupRequest {
     const request = this.#pending(id);
-    const stored = this.#options.state.read((state) =>
-      new Map(upstreamsOf(state).map((upstream) => [upstream.id as string, upstream])));
+    const stored = this.#options.state.read((state) => ({
+      upstreams: new Map(upstreamsOf(state).map((upstream) => [upstream.id as string, upstream])),
+      bindings: Object.values(state.profileUpstreams) as unknown as ProfileUpstream[],
+      profiles: Object.values(state.profiles) as unknown as Profile[],
+    }));
     return {
       id: request.id,
       source: request.declaration.source,
@@ -319,11 +342,42 @@ export class SetupService {
       planDigest: approvalDigest(request),
       items: request.plan.items.map((item) => {
         const previousUrl = item.changes.includes('url') && item.upstreamId !== undefined
-          ? stored.get(item.upstreamId)?.url
+          ? stored.upstreams.get(item.upstreamId)?.url
           : undefined;
-        return previousUrl === undefined ? item : { ...item, previousUrl };
+        const inheritingIds = new Set(stored.bindings.filter((binding) => binding.upstreamId === item.upstreamId && binding.mode === 'inherit').map((binding) => binding.profileId));
+        const inheritingProfiles = stored.profiles.filter((profile) => inheritingIds.has(profile.id)).map(({ id, name }) => ({ id, name }));
+        return { ...item, inheritingProfiles, ...(previousUrl === undefined ? {} : { previousUrl }) };
       }),
     };
+  }
+
+  /** Changes only a pending proposal, never the configured upstream or the requester's input. */
+  editRules(id: string, input: unknown): Promise<PendingSetupRequest> {
+    const parsed = z.object({
+      planDigest: z.string(),
+      changes: z.array(z.object({ alias: z.string(), defaultRules: upstreamDefaultRulesSchema }).strict()).max(50)
+        .refine((changes) => new Set(changes.map((item) => item.alias)).size === changes.length),
+    }).strict().safeParse(input);
+    if (!parsed.success) throw new SetupError('input.invalid');
+    return this.#serialize(async () => {
+      const request = this.#pending(id);
+      if (parsed.data.planDigest !== approvalDigest(request)) throw new SetupError('setup.plan_mismatch', 409);
+      const overrides = new Map(request.ruleOverrides);
+      for (const change of parsed.data.changes) {
+        if (!request.declaration.upstreams.some((item) => item.alias === change.alias)) throw new SetupError('input.invalid');
+        overrides.set(change.alias, change.defaultRules);
+      }
+      const plan = this.#options.state.read((state) => {
+        if (this.#plan(this.#reviewedDeclaration(request), state).digest !== request.plan.digest) throw new SetupError('setup.plan_stale', 409);
+        return this.#plan(this.#reviewedDeclaration(request, overrides), state);
+      });
+      if (plan.digest !== request.plan.digest) {
+        request.ruleOverrides = overrides;
+        request.plan = plan;
+        delete request.verification;
+      }
+      return this.pending(id);
+    });
   }
 
   #enteredCredentials(plan: SetupPlan, value: unknown): Map<string, UpstreamCredentials> {
@@ -355,13 +409,14 @@ export class SetupService {
   async verify(id: string, input: { planDigest: unknown; credentials?: unknown; allowProcessExecution?: unknown }) {
     const request = this.#pending(id);
     if (input.planDigest !== approvalDigest(request)) throw new SetupError('setup.plan_mismatch', 409);
+    const reviewedPlan = request.plan;
     if (request.plan.items.some((item) => item.desired.transport === 'stdio' && item.action !== 'unchanged') && input.allowProcessExecution !== true)
       throw new SetupError('setup.execution_confirmation_required', 400);
     const entered = this.#enteredCredentials(request.plan, input.credentials);
     // Snapshot the plan AND the credentials together, before any await. A later
     // edit must never send newly stored credentials to this plan's old address.
     const prepared = this.#options.state.read((state) => {
-      if (this.#plan(request.declaration, state).digest !== request.plan.digest) throw new SetupError('setup.plan_stale', 409);
+      if (this.#plan(this.#reviewedDeclaration(request), state).digest !== request.plan.digest) throw new SetupError('setup.plan_stale', 409);
       return request.plan.items.filter((item) => item.action !== 'unchanged').map((item) => {
         const stored = item.upstreamId === undefined ? undefined : state.upstreams[item.upstreamId] as unknown as Upstream | undefined;
         const declared = request.declaration.upstreams.find((upstream) => upstream.alias === item.alias);
@@ -389,6 +444,7 @@ export class SetupService {
         })));
       }
       if (this.#pending(id) !== request) throw new SetupError('setup.request_not_found', 404);
+      if (request.plan !== reviewedPlan) throw new SetupError('setup.plan_mismatch', 409);
       const checkedAt = this.#now();
       if (results.every((item) => item.status === 'ok')) {
         request.verification = { id: randomUUID(), credentialDigest: createHash('sha256').update(canonicalJson(Object.fromEntries(entered))).digest('hex'),
@@ -473,7 +529,7 @@ export class SetupService {
       >((state) => {
         let current: SetupPlan | undefined;
         try {
-          current = this.#plan(request.declaration, state);
+          current = this.#plan(this.#reviewedDeclaration(request), state);
         } catch (error) {
           if (!(error instanceof SetupError)) throw error;
         }

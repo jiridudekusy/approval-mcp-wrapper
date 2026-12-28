@@ -33,6 +33,16 @@ function plan(item: Record<string, unknown>, ctx: SetupPlanContext) {
 }
 
 describe('computeSetupPlan', () => {
+  it('preserves omitted defaults, clears explicit empty rules, and binds changes into the digest', () => {
+    const existing = upstream({ defaultRules: [{ outcome: 'allow', predicates: [], enabled: true }] });
+    const declaration = { alias: 'jira', url: existing.url };
+    expect(plan(declaration, context([existing])).items[0]?.action).toBe('unchanged');
+    const cleared = plan({ ...declaration, defaultRules: [] }, context([existing]));
+    expect(cleared.items[0]).toMatchObject({ action: 'update', changes: ['defaultRules'], desired: { defaultRules: [] } });
+    const changed = plan({ ...declaration, defaultRules: [{ outcome: 'require_approval' }] }, context([existing]));
+    expect(changed.digest).not.toBe(cleared.digest);
+    expect(plan(declaration, context([upstream()])).items[0]?.action).toBe('unchanged');
+  });
   it('re-prompts for stdio credentials on executable changes and treats empty env sets idempotently', () => {
     const stored = { env: { TOKEN: 'private' }, files: { kubeconfig: 'secret' }, fileUpdatedAt: { kubeconfig: '2026-12-01T00:00:00.000Z' } };
     const existing = upstream({ transport: 'stdio', url: '', stdio: { command: 'node', args: [] }, credentials: envelope });
@@ -52,8 +62,9 @@ describe('computeSetupPlan', () => {
     expect(result.items).toEqual([{
       alias: 'jira',
       action: 'create',
-      changes: ['url', 'allowPrivateNetwork', 'credentials'],
-      desired: { url: 'https://jira.example.com/mcp', allowPrivateNetwork: false },
+      changes: ['url', 'allowPrivateNetwork', 'defaultRules', 'credentials'],
+      desired: { url: 'https://jira.example.com/mcp', allowPrivateNetwork: false,
+        defaultRules: [{ outcome: 'require_approval', predicates: [], enabled: true }] },
       credentials: 'provided',
     }]);
     expect(result.digest).toMatch(/^[0-9a-f]{64}$/);

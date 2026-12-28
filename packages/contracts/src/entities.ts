@@ -37,6 +37,8 @@ export interface Upstream extends VersionedRecord {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
+  /** Shared defaults, applied only by profiles explicitly inheriting this upstream. */
+  defaultRules?: UpstreamDefaultRule[];
   /** Missing transport on older records means HTTP. URL is empty for stdio. */
   transport?: 'http' | 'stdio';
   url: string;
@@ -75,6 +77,28 @@ export interface Predicate {
   path: string;
   operator: PredicateOperator;
   value?: JsonValue;
+}
+
+export interface UpstreamDefaultRule {
+  toolName?: string;
+  outcome: PolicyOutcome;
+  predicates: Predicate[];
+  enabled: boolean;
+}
+
+export const DEFAULT_UPSTREAM_RULES: readonly UpstreamDefaultRule[] = [
+  { outcome: 'require_approval', predicates: [], enabled: true },
+];
+
+export type ProfileUpstreamMode = 'inherit' | 'custom' | 'disabled';
+
+/** Absence preserves legacy profile rules; it never opts a profile into defaults. */
+export interface ProfileUpstream extends VersionedRecord {
+  profileId: ProfileId;
+  upstreamId: UpstreamId;
+  mode: ProfileUpstreamMode;
+  /** Preserve an intentionally empty custom rule set when switching modes. */
+  customRulesInitialized?: boolean;
 }
 
 export interface Policy extends VersionedRecord {

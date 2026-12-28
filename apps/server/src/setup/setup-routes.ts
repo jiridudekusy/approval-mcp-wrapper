@@ -92,6 +92,11 @@ export async function registerSetupRoutes(
       return setup.pending(requestId(request));
     });
 
+    scope.put('/api/setup/requests/:id/rules', { bodyLimit: MAX_SETUP_BODY_BYTES }, async (request, reply) => {
+      if (!await authorizeAdmin(request, reply, options.sessions, true)) return reply;
+      return setup.editRules(requestId(request), request.body);
+    });
+
     scope.post('/api/setup/requests/:id/verify', { bodyLimit: MAX_SETUP_BODY_BYTES }, async (request, reply) => {
       if (!await authorizeAdmin(request, reply, options.sessions, true)) return reply;
       const body = (request.body ?? {}) as { planDigest?: unknown; credentials?: unknown; allowProcessExecution?: unknown };

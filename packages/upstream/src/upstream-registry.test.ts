@@ -45,6 +45,20 @@ describe('CredentialVault', () => {
 });
 
 describe('UpstreamRegistry', () => {
+  it('updates shared policy defaults without closing live upstream connections or dropping catalogs', async () => {
+    const connection: McpConnection = { listTools: vi.fn().mockResolvedValue({ tools: [{ name: 'read', inputSchema: {} }] }),
+      callTool: vi.fn().mockResolvedValue({ content: [] }), readResource: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+    const factory: McpConnectionFactory = { connect: vi.fn().mockResolvedValue(connection) };
+    const registry = new UpstreamRegistry({ upstreams: [upstream()], connectionFactory: factory });
+    const original = await registry.refresh(upstreamId);
+    await registry.replaceUpstreams([{ ...upstream(), version: 2, updatedAt: new Date().toISOString(),
+      defaultRules: [{ outcome: 'require_approval', predicates: [], enabled: true }] }]);
+    expect(registry.getCatalog(upstreamId)).toEqual(original);
+    expect(connection.close).not.toHaveBeenCalled();
+    await registry.call({ upstreamId, toolName: 'read' });
+    expect(factory.connect).toHaveBeenCalledTimes(1);
+    await registry.close();
+  });
   it('detects newly added tools on the live connection without restarting it', async () => {
     const listTools = vi.fn()
       .mockResolvedValueOnce({ tools: [{ name: 'old', inputSchema: {} }] })

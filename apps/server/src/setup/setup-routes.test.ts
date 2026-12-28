@@ -227,6 +227,126 @@ async function seed(f: Fixture, upstream: Partial<Upstream> & { id: string }) {
 }
 
 describe('declarative upstream setup API', () => {
+  it('edits only the admin proposal, binds verification to its new digest and retains original submission idempotency', async () => {
+    const f = await fixture();
+    const submitted = await submit(f, [jira]);
+    const id = submitted.json().requestId;
+    const original = (await view(f, id)).json();
+    const verify = (planDigest: string) => f.app.inject({ method: 'POST', url: `/api/setup/requests/${id}/verify`, headers: f.authHeaders, payload: { planDigest } });
+    const verified = (await verify(original.planDigest)).json();
+    const edit = (payload: unknown, headers = f.authHeaders) => f.app.inject({ method: 'PUT', url: `/api/setup/requests/${id}/rules`, headers, payload });
+    const payload = { planDigest: original.planDigest, changes: [{ alias: 'jira', defaultRules: [{ toolName: 'write', outcome: 'deny' }] }] };
+    expect((await edit(payload, { cookie: '', 'x-csrf-token': '' })).statusCode).toBe(401);
+    expect((await edit(payload, { cookie: f.authHeaders.cookie, 'x-csrf-token': '' })).statusCode).toBe(403);
+    const edited = await edit(payload);
+    expect(edited.statusCode).toBe(200);
+    const proposal = edited.json();
+    expect(proposal.planDigest).not.toBe(original.planDigest);
+    expect(proposal.items[0].desired.defaultRules).toEqual([{ toolName: 'write', outcome: 'deny', enabled: true, predicates: [] }]);
+    expect(f.upstreams()).toHaveLength(0);
+    expect((await submit(f, [jira])).json().requestId).toBe(id);
+    expect((await verify(original.planDigest)).statusCode).toBe(409);
+    expect((await edit(payload)).statusCode).toBe(409);
+    const staleApproval = await f.app.inject({ method: 'POST', url: `/api/setup/requests/${id}/approve`, headers: f.authHeaders,
+      payload: { passkey: {}, planDigest: proposal.planDigest, verificationId: verified.verificationId } });
+    expect(staleApproval.json().error.code).toBe('setup.verification_required');
+    expect((await approve(f, id, { planDigest: proposal.planDigest })).statusCode).toBe(200);
+    expect(f.upstreams()[0]?.defaultRules).toEqual(proposal.items[0].desired.defaultRules);
+    expect((await edit({ ...payload, planDigest: proposal.planDigest })).statusCode).toBe(404);
+  });
+
+  it('reviews the previous defaults and inheriting profiles only in the authenticated admin view', async () => {
+    const f = await fixture();
+    const baseline = [{ outcome: 'require_approval' as const, predicates: [], enabled: true }];
+    await seed(f, { id: 'existing', defaultRules: baseline });
+    await f.store.mutate({ type: 'records.batch', operations: [
+      { type: 'record.upserted', collection: 'profiles', id: 'inherited', value: { id: 'inherited', name: 'Inherited profile' } },
+      { type: 'record.upserted', collection: 'profiles', id: 'custom', value: { id: 'custom', name: 'Own profile' } },
+      { type: 'record.upserted', collection: 'profileUpstreams', id: 'binding-1', value: { profileId: 'inherited', upstreamId: 'existing', mode: 'inherit' } },
+      { type: 'record.upserted', collection: 'profileUpstreams', id: 'binding-2', value: { profileId: 'custom', upstreamId: 'existing', mode: 'custom' } },
+    ] });
+    const submitted = await submit(f, [{ ...jira, defaultRules: [] }]);
+    const id = submitted.json().requestId;
+    const proposal = (await view(f, id)).json();
+    expect(proposal.items[0]).toMatchObject({ previousDefaultRules: baseline, inheritingProfiles: [{ id: 'inherited', name: 'Inherited profile' }] });
+    for (const response of [submitted, await status(f, id)]) {
+      expect(response.body).not.toContain('previousDefaultRules');
+      expect(response.body).not.toContain('Inherited profile');
+    }
+    const edit = (changes: unknown) => f.app.inject({ method: 'PUT', url: `/api/setup/requests/${id}/rules`, headers: f.authHeaders,
+      payload: { planDigest: proposal.planDigest, changes } });
+    for (const changes of [
+      [{ alias: 'unknown', defaultRules: [] }],
+      [{ alias: 'jira', defaultRules: [{ outcome: 'allow' }, { outcome: 'deny' }] }],
+      [{ alias: 'jira', defaultRules: [] }, { alias: 'jira', defaultRules: [] }],
+      [{ alias: 'jira', defaultRules: [], credentials: {} }],
+      [{ alias: 'jira', defaultRules: [{ outcome: 'allow', predicates: [{ path: 'x', operator: 'invalid' }] }] }],
+    ]) expect((await edit(changes)).statusCode).toBe(400);
+    expect((await view(f, id)).json().planDigest).toBe(proposal.planDigest);
+    expect(f.upstreams()[0]?.defaultRules).toEqual(baseline);
+  });
+
+  it('does not let an in-flight verification attest a subsequently edited proposal', async () => {
+    let begin!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => { begin = resolve; });
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const f = await fixture({ probe: async () => { begin(); await gate; return { status: 'ok', toolCount: 1 }; } });
+    const id = (await submit(f, [jira])).json().requestId;
+    const originalDigest = await digest(f, id);
+    const pending = f.setup.verify(id, { planDigest: originalDigest });
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'setup.plan_mismatch' });
+    await started;
+    const edited = await f.setup.editRules(id, { planDigest: originalDigest, changes: [{ alias: 'jira', defaultRules: [] }] });
+    finish();
+    await rejected;
+    await expect(f.setup.approve(id, { planDigest: edited.planDigest, credentials: undefined })).rejects.toMatchObject({ code: 'setup.verification_required' });
+    expect(f.upstreams()).toHaveLength(0);
+  });
+
+  it('keeps a no-op review verified but rejects stale or expired drafts and requester-token edits', async () => {
+    const f = await fixture();
+    const originalRules = [{ outcome: 'require_approval' as const, predicates: [], enabled: true }];
+    const existing = await seed(f, { id: 'existing', defaultRules: originalRules });
+    const id = (await submit(f, [{ ...jira, defaultRules: [] }])).json().requestId;
+    const proposal = (await view(f, id)).json();
+    const verification = await f.setup.verify(id, { planDigest: proposal.planDigest });
+    const payload = { planDigest: proposal.planDigest, changes: [{ alias: 'jira', defaultRules: [] }] };
+    const noop = await f.setup.editRules(id, payload);
+    expect(noop.planDigest).toBe(proposal.planDigest);
+    expect((await f.app.inject({ method: 'PUT', url: `/api/setup/requests/${id}/rules`, headers: { authorization: 'Bearer token-a' }, payload })).statusCode).toBe(401);
+    await f.store.mutate({ type: 'record.upserted', collection: 'upstreams', id: 'existing', value: { ...existing, version: 2 } as unknown as JsonValue });
+    await expect(f.setup.editRules(id, payload)).rejects.toMatchObject({ code: 'setup.plan_stale' });
+    expect(f.upstreams()[0]?.defaultRules).toEqual(originalRules);
+    f.advance(SETUP_REQUEST_LIFETIME_MS + 1);
+    await expect(f.setup.editRules(id, payload)).rejects.toMatchObject({ code: 'setup.request_not_found' });
+    await expect(f.setup.approve(id, { planDigest: noop.planDigest, verificationId: verification.verificationId, credentials: undefined })).rejects.toMatchObject({ code: 'setup.request_not_found' });
+
+    const fresh = await fixture();
+    const freshId = (await submit(fresh, [jira])).json().requestId;
+    const freshDigest = await digest(fresh, freshId);
+    const attested = await fresh.setup.verify(freshId, { planDigest: freshDigest });
+    await fresh.setup.editRules(freshId, { planDigest: freshDigest, changes: [{ alias: 'jira', defaultRules: originalRules }] });
+    await expect(fresh.setup.approve(freshId, { planDigest: freshDigest, verificationId: attested.verificationId, credentials: undefined })).resolves.toMatchObject({ status: 'applied' });
+  });
+  it('reviews, approves, persists and idempotently updates upstream default rules without assigning profiles', async () => {
+    const f = await fixture();
+    const defaultRules = [{ toolName: 'read', outcome: 'allow' }, { toolName: 'write', outcome: 'require_approval' }];
+    const response = await submit(f, [{ ...jira, defaultRules }]);
+    const id = response.json().requestId;
+    expect(f.upstreams()).toHaveLength(0);
+    const detail = (await view(f, id)).json();
+    expect(detail.items[0].changes).toContain('defaultRules');
+    expect(detail.items[0].desired.defaultRules).toEqual(defaultRules.map((rule) => ({ ...rule, predicates: [], enabled: true })));
+    expect((await approve(f, id, { planDigest: detail.planDigest })).statusCode).toBe(200);
+    expect(f.upstreams()[0]?.defaultRules).toEqual(detail.items[0].desired.defaultRules);
+    expect(Object.keys(f.store.read((state) => state.profileRules))).toHaveLength(0);
+    expect(Object.keys(f.store.read((state) => state.profileUpstreams))).toHaveLength(0);
+    expect((await submit(f, [{ ...jira, defaultRules }])).json().status).toBe('unchanged');
+    expect((await submit(f, [jira])).json().status).toBe('unchanged');
+    expect((await apply(f, [{ ...jira, defaultRules: [] }])).statusCode).toBe(200);
+    expect(f.upstreams()[0]?.defaultRules).toEqual([]);
+  });
   it('limits single-use access to one declaration and completes only after the owner acknowledges a decision', async () => {
     const f = await fixture({ singleUse: true });
     const created = await submit(f, [jira]);

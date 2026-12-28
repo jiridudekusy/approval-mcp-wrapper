@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-import type { Upstream, StdioUpstreamConfig } from '@approval-mcp/contracts';
+import type { Upstream, StdioUpstreamConfig, UpstreamDefaultRule } from '@approval-mcp/contracts';
+import { DEFAULT_UPSTREAM_RULES } from '@approval-mcp/contracts';
 import type { UpstreamCredentials } from '@approval-mcp/upstream';
 
 import type { SetupDeclaration, SetupUpstreamDeclaration } from './setup-declaration.js';
@@ -9,7 +10,7 @@ import { SetupError } from './setup-error.js';
 export type SetupAction = 'create' | 'update' | 'unchanged';
 export type SetupField =
   | 'url' | 'allowPrivateNetwork' | 'displayName' | 'description'
-  | 'metadata' | 'credentials' | 'stdio';
+  | 'metadata' | 'credentials' | 'stdio' | 'defaultRules';
 export type CredentialPlan = 'none' | 'provided' | 'keep' | 'required' | 'remove';
 
 export interface DesiredUpstream {
@@ -20,6 +21,7 @@ export interface DesiredUpstream {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
+  defaultRules?: UpstreamDefaultRule[];
 }
 
 export interface SetupPlanItem {
@@ -32,6 +34,8 @@ export interface SetupPlanItem {
   credentials: CredentialPlan;
   credentialFields?: string[];
   configFiles?: { name: string; status: 'provided' | 'keep' | 'required' | 'remove' }[];
+  /** Baseline bound to the reviewed plan, not a later read of mutable state. */
+  previousDefaultRules?: UpstreamDefaultRule[];
 }
 
 export interface SetupPlan {
@@ -64,6 +68,7 @@ function desiredFor(
   const displayName = item.displayName ?? existing?.displayName;
   const description = item.description ?? existing?.description;
   const metadata = item.metadata ?? existing?.metadata;
+  const defaultRules = item.defaultRules ?? existing?.defaultRules ?? (existing === undefined ? structuredClone([...DEFAULT_UPSTREAM_RULES]) : []);
   return {
     url: item.url,
     ...(item.transport === 'stdio' ? { transport: 'stdio', stdio: item.stdio! } : {}),
@@ -71,6 +76,7 @@ function desiredFor(
     ...(displayName === undefined ? {} : { displayName }),
     ...(description === undefined ? {} : { description }),
     ...(metadata === undefined ? {} : { metadata }),
+    defaultRules,
   };
 }
 
@@ -106,6 +112,7 @@ function planItem(item: SetupUpstreamDeclaration, context: SetupPlanContext): Se
     if (desired.displayName !== undefined) changes.push('displayName');
     if (desired.description !== undefined) changes.push('description');
     if (desired.metadata !== undefined) changes.push('metadata');
+    if ((desired.defaultRules?.length ?? 0) > 0) changes.push('defaultRules');
     if (credentials !== 'none') changes.push('credentials');
     return { alias: item.alias, action: 'create', changes, desired, credentials,
       ...(item.transport === 'stdio' ? { configFiles: filePlan(item, undefined, credentials) } : {}),
@@ -113,6 +120,7 @@ function planItem(item: SetupUpstreamDeclaration, context: SetupPlanContext): Se
   }
 
   const changes: SetupField[] = [];
+  if (canonicalJson(existing.defaultRules ?? []) !== canonicalJson(desired.defaultRules ?? [])) changes.push('defaultRules');
   const stdioChanged = item.transport === 'stdio' && canonicalJson(existing.stdio) !== canonicalJson(desired.stdio);
   const urlChanged = existing.url !== desired.url || stdioChanged;
   if (stdioChanged) changes.push('stdio');
@@ -136,6 +144,7 @@ function planItem(item: SetupUpstreamDeclaration, context: SetupPlanContext): Se
     action: changes.length === 0 ? 'unchanged' : 'update',
     upstreamId: existing.id,
     baseVersion: existing.version,
+    previousDefaultRules: existing.defaultRules ?? [],
     changes,
     desired,
     credentials,

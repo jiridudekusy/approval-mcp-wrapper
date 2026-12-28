@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react';
+import { DEFAULT_UPSTREAM_RULES, type UpstreamDefaultRule } from '@approval-mcp/contracts';
 
 import { api } from '../api/client.js';
 import { useI18n } from '../i18n/i18n.js';
 import { UpstreamStdioFields, stdioPayload, type StdioDraft } from './upstream-stdio-fields.js';
+import { UpstreamRulesEditor } from './upstream-rules-editor.js';
 import {
   metadataRecord,
   UpstreamMetadataEditor,
@@ -25,6 +27,7 @@ export function UpstreamForm({
   const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
   const [metadata, setMetadata] = useState<UpstreamMetadataRow[]>([]);
+  const [defaultRules, setDefaultRules] = useState<UpstreamDefaultRule[]>(() => structuredClone([...DEFAULT_UPSTREAM_RULES]));
   const [url, setUrl] = useState('');
   const [authorization, setAuthorization] = useState('');
   const [privateNetwork, setPrivateNetwork] = useState(false);
@@ -45,6 +48,7 @@ export function UpstreamForm({
           method: 'POST',
           body: JSON.stringify({
             alias,
+            defaultRules,
             ...(displayName.trim() === '' ? {} : { displayName }),
             ...(description.trim() === '' ? {} : { description }),
             ...(metadata.length === 0 ? {} : { metadata: metadataRecord(metadata) }),
@@ -99,6 +103,7 @@ export function UpstreamForm({
           <textarea maxLength={1000} rows={3} placeholder={t('upstreams.descriptionPlaceholder')} value={description} onChange={(event) => setDescription(event.target.value)} />
         </label>
         <UpstreamMetadataEditor rows={metadata} onChange={setMetadata} />
+        <UpstreamRulesEditor value={defaultRules} onChange={setDefaultRules} alias={alias} displayName={displayName} busy={busy} />
         {transport === 'http' && <label className="field field-wide">
           <span>{t('upstreams.credentials')}</span>
           <input type="password" autoComplete="off" value={authorization} onChange={(event) => setAuthorization(event.target.value)} />

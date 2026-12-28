@@ -89,6 +89,78 @@ async function fixture(options?: {
 }
 
 describe('admin API', () => {
+  it('stores shared defaults and opts profiles into live inheritance or independent custom rules', async () => {
+    const { app, authHeaders, store } = await fixture();
+    const created = await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders,
+      payload: { alias: 'rules', url: 'https://example.test/mcp', allowPrivateNetwork: false } });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().defaultRules).toEqual([{ outcome: 'require_approval', predicates: [], enabled: true }]);
+    const upstreamId = created.json().id;
+    const profiles = () => app.inject({ url: '/api/admin/profiles', headers: authHeaders });
+    const profileId = (await profiles()).json()[0].id;
+    expect((await profiles()).json()[0].upstreamModes).toEqual({});
+    const url = `/api/admin/profiles/${profileId}/upstreams/${upstreamId}`;
+    expect((await app.inject({ method: 'PUT', url, payload: { mode: 'inherit', version: 0 } })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'PUT', url, headers: { cookie: authHeaders.cookie }, payload: { mode: 'inherit', version: 0 } })).statusCode).toBe(403);
+    const mode = (value: string, version: number) => app.inject({ method: 'PUT', url, headers: authHeaders, payload: { mode: value, version } });
+    expect((await mode('inherit', 0)).json()).toMatchObject({ mode: 'inherit', version: 1 });
+    expect((await profiles()).json()[0].upstreamModes[upstreamId]).toBe('inherit');
+    expect(Object.keys(store.read((state) => state.profileRules))).toHaveLength(0);
+    expect((await mode('custom', 0)).statusCode).toBe(409);
+    expect((await app.inject({ method: 'PUT', url: `/api/admin/profiles/${profileId}/rules`, headers: authHeaders,
+      payload: { upstreamId, outcome: 'allow' } })).statusCode).toBe(409);
+    expect((await mode('custom', 1)).statusCode).toBe(200);
+    const rules = () => app.inject({ url: `/api/admin/profiles/${profileId}/rules`, headers: authHeaders });
+    expect((await rules()).json()).toHaveLength(1);
+    expect((await rules()).json()[0].outcome).toBe('require_approval');
+    await app.inject({ method: 'PUT', url: `/api/admin/profiles/${profileId}/rules`, headers: authHeaders,
+      payload: { upstreamId, outcome: 'allow' } });
+    const updated = await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${upstreamId}`, headers: authHeaders,
+      payload: { version: 1, defaultRules: [{ outcome: 'deny' }] } });
+    expect(updated.statusCode).toBe(200);
+    expect((await rules()).json()[0].outcome).toBe('allow');
+    expect((await mode('inherit', 2)).statusCode).toBe(200);
+    expect((await rules()).json()[0].outcome).toBe('allow');
+    expect((await mode('disabled', 3)).statusCode).toBe(200);
+    expect((await mode('custom', 4)).statusCode).toBe(200);
+    expect((await rules()).json()[0].outcome).toBe('allow');
+    // Rule-source changes do not change the OAuth-bound profile version.
+    expect((await profiles()).json()[0].version).toBe(1);
+    expect((await app.inject({ method: 'DELETE', url: `/api/admin/upstreams/${upstreamId}`, headers: authHeaders, payload: { version: 2 } })).statusCode).toBe(204);
+    expect(Object.keys(store.read((state) => state.profileUpstreams))).toHaveLength(0);
+  });
+
+  it('validates default rules and removes bindings when their profile is deleted', async () => {
+    const { app, authHeaders, store } = await fixture();
+    const payload = { alias: 'scoped_rules', url: 'https://example.test/mcp', allowPrivateNetwork: false };
+    expect((await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders,
+      payload: { ...payload, defaultRules: null } })).statusCode).toBe(400);
+    const upstream = (await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders,
+      payload: { ...payload, defaultRules: [{ toolName: 'read', outcome: 'allow' }] } })).json();
+    const profile = (await app.inject({ method: 'POST', url: '/api/admin/profiles', headers: authHeaders, payload: { name: 'Inherited' } })).json();
+    const url = `/api/admin/profiles/${profile.id}/upstreams/${upstream.id}`;
+    expect((await app.inject({ method: 'PUT', url, headers: authHeaders, payload: { mode: 'inherit', version: 0 } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: `/api/admin/upstreams/${upstream.id}`, headers: authHeaders,
+      payload: { version: 1, defaultRules: [{ toolName: 'read', outcome: 'allow' }, { toolName: 'read', outcome: 'deny' }] } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `/api/admin/profiles/${profile.id}`, headers: authHeaders, payload: { version: profile.version } })).statusCode).toBe(204);
+    expect(Object.keys(store.read((state) => state.profileUpstreams))).toHaveLength(0);
+  });
+  it('preserves intentionally empty custom rules when returning from inheritance', async () => {
+    const { app, authHeaders } = await fixture();
+    const upstream = (await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders,
+      payload: { alias: 'empty_custom', url: 'https://example.test/mcp', allowPrivateNetwork: false } })).json();
+    const profile = (await app.inject({ url: '/api/admin/profiles', headers: authHeaders })).json()[0];
+    const modeUrl = `/api/admin/profiles/${profile.id}/upstreams/${upstream.id}`;
+    const mode = (value: string, version: number) => app.inject({ method: 'PUT', url: modeUrl, headers: authHeaders, payload: { mode: value, version } });
+    expect((await mode('custom', 0)).statusCode).toBe(200);
+    const rulesUrl = `/api/admin/profiles/${profile.id}/rules`;
+    const rules = (await app.inject({ url: rulesUrl, headers: authHeaders })).json();
+    expect(rules).toHaveLength(1);
+    expect((await app.inject({ method: 'DELETE', url: `/api/admin/profile-rules/${rules[0].id}`, headers: authHeaders })).statusCode).toBe(204);
+    expect((await mode('inherit', 1)).statusCode).toBe(200);
+    expect((await mode('custom', 2)).statusCode).toBe(200);
+    expect((await app.inject({ url: rulesUrl, headers: authHeaders })).json()).toEqual([]);
+  });
   it('encrypts write-only configuration files and preserves them across env changes', async () => {
     const { app, authHeaders, store } = await fixture();
     const created = await app.inject({ method: 'POST', url: '/api/admin/upstreams', headers: authHeaders, payload: {
@@ -1361,7 +1433,7 @@ describe('admin API', () => {
       url: `/api/admin/upstreams/${upstream.id}/deletion-impact`,
       headers: { cookie: authHeaders.cookie },
     });
-    expect(impact.json()).toEqual({ policies: 1, profileRules: 1, grants: 1 });
+    expect(impact.json()).toEqual({ policies: 1, profileRules: 1, profileBindings: 0, grants: 1 });
 
     const removed = await app.inject({
       method: 'DELETE',

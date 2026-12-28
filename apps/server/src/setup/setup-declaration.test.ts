@@ -26,6 +26,15 @@ function rejects(value: unknown) {
 }
 
 describe('parseSetupDeclaration', () => {
+  it('normalizes bounded default rules and rejects ambiguous or invalid definitions', () => {
+    const declare = (defaultRules: unknown) => ({ source: 'workspace', upstreams: [{ alias: 'mail', url: 'https://example.test/mcp', defaultRules }] });
+    expect(parseSetupDeclaration(declare([{ outcome: 'require_approval' }, { toolName: 'read', outcome: 'allow' }])).upstreams[0]?.defaultRules)
+      .toEqual([{ outcome: 'require_approval', enabled: true, predicates: [] }, { toolName: 'read', outcome: 'allow', enabled: true, predicates: [] }]);
+    for (const rules of [null, {}, [{ outcome: 'magic' }], [{ toolName: '', outcome: 'allow' }],
+      [{ outcome: 'allow' }, { outcome: 'deny' }], [{ outcome: 'allow', enabled: 'true' }],
+      [{ outcome: 'allow', predicates: [{ path: 'args', operator: 'execute' }] }],
+      Array.from({ length: 501 }, (_, i) => ({ toolName: `tool_${i}`, outcome: 'allow' }))]) rejects(declare(rules));
+  });
   it('normalizes a valid declaration and implies credentialsRequired', () => {
     const parsed = parseSetupDeclaration(valid);
     expect(parsed.source).toBe('workspace-a');

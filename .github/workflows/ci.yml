@@ -39,6 +39,7 @@ jobs:
           npm run test:setup-ui
           npm run test:plugin-ui
           npm run test:stdio-ui
+          npm run test:upstream-defaults-ui
           npm run test:passkey-vault-ui
           npm run test:storage-vault-ui
       - name: Generate CycloneDX SBOM

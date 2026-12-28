@@ -20,7 +20,7 @@ it('initializes a real MCP server and discovers tools without invoking them', as
   const address = server.address() as { port: number };
   const url = new URL(`http://127.0.0.1:${address.port}/mcp`);
   try {
-    expect(await probeMcp({ url, allowPrivateNetwork: true })).toEqual({ status: 'ok', toolCount: 1 });
+    expect(await probeMcp({ url, allowPrivateNetwork: true })).toEqual({ status: 'ok', toolCount: 1, tools: [{ name: 'dangerous' }] });
     expect(await probeMcp({ url, allowPrivateNetwork: false })).toEqual({ status: 'error', code: 'address_blocked' });
     expect(calls).toBe(0);
   } finally {

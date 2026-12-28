@@ -3,6 +3,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { ClientTokenId, ClientTokenRecord, JsonValue, Profile, ProfileId, TokenProfileAssignment, StorageCodec } from '@approval-mcp/contracts';
 import { StorageCipher, type ConfigStateStore, type StateOperation } from '@approval-mcp/state-store';
 import { z } from 'zod';
+import { countEffectiveProfileRules } from '@approval-mcp/policy';
+import type { ProfileRule, ProfileUpstream, Upstream } from '@approval-mcp/contracts';
 
 const REQUEST_LIFETIME_MS = 10 * 60_000;
 const CODE_LIFETIME_MS = 5 * 60_000;
@@ -252,9 +254,10 @@ export class OAuthService {
         profiles: request.scope === SETUP_SCOPE ? [] : Object.values(state.profiles).map((value) => value as unknown as Profile)
           .map((profile) => ({
             id: profile.id, name: profile.name, version: profile.version,
-            ruleCount: Object.values(state.profileRules).filter((value) =>
-              (value as { profileId?: unknown; enabled?: unknown }).profileId === profile.id &&
-              (value as { enabled?: unknown }).enabled === true).length,
+            ruleCount: countEffectiveProfileRules({ profileId: profile.id,
+              rules: Object.values(state.profileRules) as unknown as ProfileRule[],
+              upstreams: Object.values(state.upstreams) as unknown as Upstream[],
+              upstreamBindings: Object.values(state.profileUpstreams) as unknown as ProfileUpstream[] }),
           })),
       };
     });

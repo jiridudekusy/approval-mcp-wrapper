@@ -47,11 +47,13 @@ describe('ConfigStateStore', () => {
     expect(store.read((state) => ({
       profiles: state.profiles,
       profileRules: state.profileRules,
+      profileUpstreams: state.profileUpstreams,
       tokenProfileAssignments: state.tokenProfileAssignments,
       pushDevices: state.pushDevices,
     }))).toEqual({
       profiles: {},
       profileRules: {},
+      profileUpstreams: {},
       tokenProfileAssignments: {},
       pushDevices: {},
     });

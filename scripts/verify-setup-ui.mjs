@@ -36,6 +36,7 @@ let calls = 0, signatures = 0;
 const mcp = createMcpHandler(() => {
   const server = new McpServer({ name: 'setup-fixture', version: '1' });
   server.registerTool('sample_write', { inputSchema: z.object({}) }, async () => { calls++; return { content: [] }; });
+  server.registerTool('sample_read', { description: 'Read sample data without changing it', inputSchema: z.object({}) }, async () => { calls++; return { content: [] }; });
   return server;
 });
 const nodeMcp = toNodeHandler(mcp);
@@ -90,6 +91,7 @@ try {
   await page.getByRole('heading', { name: 'Access', exact: true }).waitFor();
   console.log('Setup UI: throwaway passkey enrolled');
   const declaration = JSON.stringify({ source: 'Workspace UI test', upstreams: [{ alias: 'sample', displayName: 'Sample authenticated MCP',
+    defaultRules: [{ toolName: 'sample_write', outcome: 'require_approval' }],
     url: `http://127.0.0.1:${upstream.address().port}/mcp`, allowPrivateNetwork: true, credentialFields: ['X-API-Key'] }] });
   cli = runSetup({ file: '-', server: origin, env: {}, readText: async () => declaration, signal: cancel.signal,
     log: (line) => logs.push(line), open: async (url) => { opened.push(url); return true; }, timeoutMs: 120_000 });
@@ -110,6 +112,9 @@ try {
   console.log('Setup UI: OAuth consent and real loopback callback completed');
   await page.goto(await waitForOpen());
   await page.getByRole('heading', { name: 'Review upstream changes', exact: true }).waitFor();
+  const defaultRulesReview = page.getByRole('region', { name: 'Upstream default rules', exact: true });
+  await expect(defaultRulesReview.getByText('sample_write', { exact: true })).toBeVisible();
+  await expect(defaultRulesReview.locator('.profile-tool-row .state-pill').filter({ hasText: 'Require approval' })).toBeVisible();
   const confirm = page.getByRole('button', { name: 'Confirm with passkey', exact: true });
   await expect(confirm).toBeDisabled();
   await page.getByLabel(/^X-API-Key/).fill('wrong-key');
@@ -126,10 +131,30 @@ try {
   await page.getByLabel(/^X-API-Key/).fill('fixture-only-key');
   await page.getByRole('button', { name: 'Test MCP connections', exact: true }).click();
   await expect(confirm).toBeEnabled();
+  const proposal = setup.pending(new URL(page.url()).pathname.split('/').at(-1));
+  const writeRow = defaultRulesReview.locator('.profile-tool-row').filter({ has: page.locator('.tool-identity code').filter({ hasText: /^sample_write$/ }) });
+  await expect(defaultRulesReview.getByText('Read sample data without changing it', { exact: true })).toBeVisible();
+  await writeRow.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(confirm).toBeDisabled();
+  assert.equal(Object.keys(state.read((current) => current.upstreams)).length, 0, 'Editing must not persist configuration');
+  const editedProposal = page.waitForResponse((response) => response.url().endsWith(`/api/setup/requests/${proposal.id}/rules`) && response.request().method() === 'PUT');
+  await page.getByRole('button', { name: 'Test MCP connections', exact: true }).click();
+  const reviewed = await (await editedProposal).json();
+  assert.notEqual(reviewed.planDigest, proposal.planDigest, 'Verification must bind the edited proposal');
+  await expect(confirm).toBeEnabled();
+  await expect(writeRow.locator('.state-pill')).toHaveText('Deny');
+  await page.getByRole('button', { name: 'CZ', exact: true }).click();
+  await page.locator('.setup-rules-review').screenshot({ path: join(output, 'setup-editable-matrix-cs.png') });
+  await page.getByRole('button', { name: 'EN', exact: true }).click();
   await page.screenshot({ path: join(output, 'setup-verified.png'), fullPage: true });
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 950 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `Setup editor overflow at ${width}px`);
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.theme-toggle').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(defaultRulesReview.getByRole('searchbox')).toHaveCSS('background-color', 'rgb(18, 26, 40)');
   await page.screenshot({ path: join(output, 'setup-mobile-dark.png'), fullPage: true });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await confirm.click();
@@ -137,6 +162,7 @@ try {
   assert.equal(await cli, 0);
   assert.ok(Object.values(state.read((current) => current.oauthGrants)).every((grant) => grant.revokedAt), 'Setup grants must be revoked after result acknowledgement');
   const stored = Object.values(state.read((current) => current.upstreams))[0];
+  assert.deepEqual(stored.defaultRules, [{ toolName: 'sample_write', outcome: 'deny', predicates: [], enabled: true }]);
   assert.deepEqual(vault.decrypt(stored.id, stored.credentials), { headers: { 'X-API-Key': 'fixture-only-key' } });
   assert.equal(calls, 0);
   // Verify a separate stdio setup, including browser-entered file content and real subprocess discovery.

@@ -5,6 +5,7 @@ import type {
   Upstream,
   UpstreamId,
 } from '@approval-mcp/contracts';
+import { DEFAULT_UPSTREAM_RULES } from '@approval-mcp/contracts';
 import type { CredentialVault, UpstreamCredentials } from '@approval-mcp/upstream';
 import type { ToolCatalog } from '@approval-mcp/upstream';
 import { mergeStdioCredentials } from '@approval-mcp/upstream';
@@ -22,6 +23,7 @@ import {
   optionalText,
   upstreamMetadata,
   upstreamConnection,
+  upstreamDefaultRulesSchema,
 } from './upstream-validation.js';
 
 function publicUpstream(record: Upstream, vault?: CredentialVault) {
@@ -30,6 +32,7 @@ function publicUpstream(record: Upstream, vault?: CredentialVault) {
   return {
     id: record.id,
     alias: record.alias,
+    defaultRules: record.defaultRules ?? [],
     ...(record.displayName === undefined
       ? {}
       : { displayName: record.displayName }),
@@ -167,6 +170,9 @@ export async function registerUpstreamRoutes(
             (record) =>
               (record as { upstreamId?: unknown }).upstreamId === id,
           ).length,
+          profileBindings: Object.values(state.profileUpstreams).filter(
+            (record) => (record as { upstreamId?: unknown }).upstreamId === id,
+          ).length,
           grants: Object.values(state.grants).filter(
             (record) =>
               (record as { upstreamId?: unknown }).upstreamId === id,
@@ -201,6 +207,7 @@ export async function registerUpstreamRoutes(
       displayName?: unknown;
       description?: unknown;
       metadata?: unknown;
+      defaultRules?: unknown;
     };
     const displayName = optionalText(
       body.displayName,
@@ -212,6 +219,7 @@ export async function registerUpstreamRoutes(
     );
     const metadata = upstreamMetadata(body.metadata);
     const connection = upstreamConnection(body);
+    const defaultRules = upstreamDefaultRulesSchema.safeParse(body.defaultRules === undefined ? DEFAULT_UPSTREAM_RULES : body.defaultRules);
     if (
       typeof body.alias !== 'string' ||
       !isValidUpstreamAlias(body.alias) ||
@@ -219,7 +227,7 @@ export async function registerUpstreamRoutes(
       connection === invalidInput ||
       displayName === invalidInput ||
       description === invalidInput ||
-      metadata === invalidInput
+      metadata === invalidInput || !defaultRules.success
     ) {
       reply.code(400);
       return { error: { code: 'input.invalid', message: 'Invalid upstream', requestId: request.id } };
@@ -245,6 +253,7 @@ export async function registerUpstreamRoutes(
     const record: Upstream = {
       id,
       alias: body.alias,
+      defaultRules: defaultRules.data,
       ...(displayName === undefined ? {} : { displayName }),
       ...(description === undefined ? {} : { description }),
       ...(metadata === undefined ? {} : { metadata }),
@@ -300,6 +309,7 @@ export async function registerUpstreamRoutes(
       displayName?: unknown;
       description?: unknown;
       metadata?: unknown;
+      defaultRules?: unknown;
     };
     const displayName = optionalText(
       body.displayName,
@@ -310,11 +320,12 @@ export async function registerUpstreamRoutes(
       MAX_DESCRIPTION_LENGTH,
     );
     const metadata = upstreamMetadata(body.metadata);
+    const defaultRules = body.defaultRules === undefined ? undefined : upstreamDefaultRulesSchema.safeParse(body.defaultRules);
     if (
       displayName === invalidInput ||
       description === invalidInput ||
       metadata === invalidInput ||
-      body.alias === SELF_UPSTREAM_ALIAS
+      body.alias === SELF_UPSTREAM_ALIAS || (defaultRules !== undefined && !defaultRules.success)
     ) {
       reply.code(400);
       return {
@@ -365,6 +376,7 @@ export async function registerUpstreamRoutes(
       }
       let updated: Upstream = {
         ...record,
+        ...(defaultRules?.success ? { defaultRules: defaultRules.data } : {}),
         ...(typeof body.alias === 'string' ? { alias: body.alias } : {}),
         ...connection,
         updatedAt: new Date().toISOString(),
@@ -498,6 +510,9 @@ export async function registerUpstreamRoutes(
               type: 'record.deleted' as const,
               collection: 'profileRules' as const,
               id: profileRuleId,
+            })),
+            ...idsReferencing(state.profileUpstreams).map((bindingId) => ({
+              type: 'record.deleted' as const, collection: 'profileUpstreams' as const, id: bindingId,
             })),
             {
               type: 'record.deleted',

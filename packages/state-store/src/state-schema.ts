@@ -16,6 +16,7 @@ export const CONFIG_COLLECTION_NAMES = [
   'settings',
   'profiles',
   'profileRules',
+  'profileUpstreams',
   'tokenProfileAssignments',
   'pushDevices',
   'oauthClients',
@@ -44,6 +45,7 @@ export interface ConfigState {
   settings: ConfigCollection;
   profiles: ConfigCollection;
   profileRules: ConfigCollection;
+  profileUpstreams: ConfigCollection;
   tokenProfileAssignments: ConfigCollection;
   pushDevices: ConfigCollection;
   oauthClients: ConfigCollection;
@@ -91,6 +93,7 @@ export const configStateSchema = z.object({
   settings: jsonRecordSchema,
   profiles: jsonRecordSchema.default({}),
   profileRules: jsonRecordSchema.default({}),
+  profileUpstreams: jsonRecordSchema.default({}),
   tokenProfileAssignments: jsonRecordSchema.default({}),
   pushDevices: jsonRecordSchema.default({}),
   oauthClients: jsonRecordSchema.default({}),
@@ -139,6 +142,7 @@ export function createEmptyConfigState(): ConfigState {
     settings: {},
     profiles: {},
     profileRules: {},
+    profileUpstreams: {},
     tokenProfileAssignments: {},
     pushDevices: {},
     oauthClients: {},

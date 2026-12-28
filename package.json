@@ -21,6 +21,7 @@
     "test:plugin-ui": "npm run build && node scripts/verify-plugin-ui.mjs",
     "test:setup-ui": "npm run build && node scripts/verify-setup-ui.mjs",
     "test:stdio-ui": "npm run build && node scripts/verify-stdio-ui.mjs",
+    "test:upstream-defaults-ui": "npm run build && node scripts/verify-upstream-defaults.mjs",
     "audit:deps": "node scripts/dependency-report.mjs && npm audit --omit=dev --audit-level=high",
     "verify:language": "node scripts/verify-language.mjs",
     "verify": "npm run typecheck && npm test && npm run build && npm run audit:deps && npm run verify:language"

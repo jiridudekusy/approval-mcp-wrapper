@@ -1,10 +1,13 @@
 import { startAuthentication } from '@simplewebauthn/browser';
 import { useEffect, useState } from 'react';
+import type { UpstreamDefaultRule } from '@approval-mcp/contracts';
 
 import { api } from '../api/client.js';
 import { Icon } from '../components/icon.js';
 import { LanguageSwitch } from '../components/language-switch.js';
 import { readConfigurationFile } from '../components/upstream-config-files.js';
+import { SetupRulesReview } from '../components/setup-rules-review.js';
+import type { ToolCatalogView } from '../components/tool-catalog.js';
 import {
   approvalCredentials,
   credentialInputs,
@@ -25,7 +28,7 @@ interface Verification {
   verificationId?: string;
   checkedAt: string;
   expiresAt?: string;
-  results: { alias: string; status: 'ok' | 'error'; toolCount?: number; code?: 'auth_required' | 'address_blocked' | 'timeout' | 'connection_failed' }[];
+  results: { alias: string; status: 'ok' | 'error'; toolCount?: number; tools?: { name: string; description?: string }[]; code?: 'auth_required' | 'address_blocked' | 'timeout' | 'connection_failed' }[];
 }
 
 export function SetupApproval({ requestId, csrfToken }: { requestId: string; csrfToken: string }) {
@@ -39,6 +42,8 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
   const [verification, setVerification] = useState<Verification>();
   const [now, setNow] = useState(() => Date.now());
   const [trustProcesses, setTrustProcesses] = useState(false);
+  const [draftRules, setDraftRules] = useState<Record<string, UpstreamDefaultRule[]>>({});
+  const [catalogs, setCatalogs] = useState<Record<string, ToolCatalogView>>({});
 
   useEffect(() => {
     let active = true;
@@ -47,6 +52,8 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
     setEntered({});
     setVerification(undefined);
     setTrustProcesses(false);
+    setDraftRules({});
+    setCatalogs({});
     void api<SetupRequestView>(`/api/setup/requests/${encodeURIComponent(requestId)}`)
       .then((result) => { if (active) setRequest(result); })
       .catch(() => { if (active) setError(true); });
@@ -59,8 +66,9 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
   }, []);
 
   const credentials = request === undefined ? undefined : approvalCredentials(request.items, entered);
-  const verified = verification?.verificationId !== undefined && verification.expiresAt !== undefined && Date.parse(verification.expiresAt) > now;
-  const needsProcessTrust = request?.items.some((item) => item.desired.transport === 'stdio' && item.action !== 'unchanged') ?? false;
+  const verified = Object.keys(draftRules).length === 0 && verification?.verificationId !== undefined && verification.expiresAt !== undefined && Date.parse(verification.expiresAt) > now;
+  const needsProcessTrust = request?.items.some((item) => item.desired.transport === 'stdio' &&
+    (item.action !== 'unchanged' || Object.hasOwn(draftRules, item.alias))) ?? false;
 
   async function verify() {
     if (request === undefined || credentials === undefined) return;
@@ -68,9 +76,22 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
     setError(false);
     setVerification(undefined);
     try {
-      setVerification(await api<Verification>(`/api/setup/requests/${encodeURIComponent(requestId)}/verify`, {
-        method: 'POST', body: JSON.stringify({ planDigest: request.planDigest, credentials, ...(needsProcessTrust ? { allowProcessExecution: trustProcesses } : {}) }),
-      }, csrfToken));
+      let proposal = request;
+      if (Object.keys(draftRules).length > 0) {
+        proposal = await api<SetupRequestView>(`/api/setup/requests/${encodeURIComponent(requestId)}/rules`, {
+          method: 'PUT', body: JSON.stringify({ planDigest: request.planDigest,
+            changes: Object.entries(draftRules).map(([alias, defaultRules]) => ({ alias, defaultRules })) }),
+        }, csrfToken);
+        setRequest(proposal);
+        setDraftRules({});
+      }
+      const result = await api<Verification>(`/api/setup/requests/${encodeURIComponent(requestId)}/verify`, {
+        method: 'POST', body: JSON.stringify({ planDigest: proposal.planDigest, credentials, ...(needsProcessTrust ? { allowProcessExecution: trustProcesses } : {}) }),
+      }, csrfToken);
+      setVerification(result);
+      setCatalogs((current) => ({ ...current, ...Object.fromEntries(result.results.filter((item) => item.status === 'ok' && item.tools !== undefined).map((item) => [item.alias, {
+        upstreamId: item.alias, refreshedAt: result.checkedAt, tools: item.tools!.map((tool) => ({ ...tool, inputSchema: {} })),
+      }])) }));
       setNow(Date.now());
     } catch { setError(true); }
     finally { setBusy(false); }
@@ -132,7 +153,7 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
       <div className="brand"><span className="brand-mark"><Icon name="shield-check" size={20} /></span><div><strong>{t('app.name')}</strong><small>{t('app.controlPlane')}</small></div></div>
       <div className="login-preferences"><LanguageSwitch /><button className="theme-toggle" type="button" onClick={toggle}><Icon name={theme === 'dark' ? 'moon' : 'sun'} /><span>{theme === 'dark' ? t('status.darkTheme') : t('status.lightTheme')}</span></button></div>
     </header>
-    <section className="oauth-card" aria-busy={busy}>
+    <section className="oauth-card setup-approval-card" aria-busy={busy}>
       <div className="oauth-heading"><span className="oauth-heading-icon"><Icon name="database" size={26} /></span><div><p className="eyebrow">{t('setup.eyebrow')}</p><h1>{t('setup.title')}</h1><p className="oauth-intro">{t('setup.description')}</p></div></div>
       {outcome !== 'pending'
         ? <div className="setup-outcome" role="status"><p>{t(outcome === 'applied' ? 'setup.applied' : 'setup.denied')}</p><a className="secondary-button" href="/upstreams">{t('setup.openUpstreams')}</a></div>
@@ -166,6 +187,11 @@ export function SetupApproval({ requestId, csrfToken }: { requestId: string; csr
                   <dt>{t('setup.field.credentials')}</dt><dd>{t(`setup.credentials.${item.credentials}` as MessageKey)}</dd>
                   {item.configFiles?.map((file) => <div key={file.name} style={{ display: 'contents' }}><dt>{t('upstreams.configFiles')}</dt><dd><code>{file.name}</code> · {t(`setup.credentials.${file.status}` as MessageKey)}</dd></div>)}
                 </dl>
+                <SetupRulesReview item={item} value={Object.hasOwn(draftRules, item.alias) ? draftRules[item.alias]! : item.desired.defaultRules ?? []}
+                  busy={busy} catalog={Object.hasOwn(catalogs, item.alias) ? catalogs[item.alias] : undefined} onChange={(rules) => {
+                    setVerification(undefined);
+                    setDraftRules((current) => ({ ...current, [item.alias]: rules }));
+                  }} />
                 {warnsAboutPrivateNetwork(item) && <p className="oauth-warning"><Icon name="alert" size={18} /><span>{t('setup.privateNetwork')}</span></p>}
                 {credentialInputs(item).map((field) => <div key={field}><label className="oauth-field">{field}{item.credentials === 'none' ? ` (${t('setup.optionalCredential')})` : ''}
                   {field.startsWith('file:') && item.desired.transport === 'stdio' ? <textarea rows={5} autoComplete="off" spellCheck={false} disabled={busy}

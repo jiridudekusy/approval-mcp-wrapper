@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import type { UpstreamDefaultRule } from '@approval-mcp/contracts';
 
 import { api } from '../api/client.js';
 import { useI18n } from '../i18n/i18n.js';
 import { UpstreamStdioFields, stdioPayload, type StdioDraft } from './upstream-stdio-fields.js';
+import { UpstreamRulesEditor } from './upstream-rules-editor.js';
+import type { ToolCatalogView } from './tool-catalog.js';
 import {
   metadataRecord,
   metadataRows,
@@ -16,6 +19,7 @@ export interface ManagedUpstream {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
+  defaultRules?: UpstreamDefaultRule[];
   url: string;
   transport?: 'http' | 'stdio';
   stdio?: { command: string; args: string[]; cwd?: string };
@@ -30,6 +34,7 @@ export interface ManagedUpstream {
 export interface DeletionImpact {
   policies: number;
   profileRules: number;
+  profileBindings?: number;
   grants: number;
 }
 
@@ -39,15 +44,24 @@ export function UpstreamEditForm({
   plugins,
   onSaved,
   onCancel,
+  catalog,
+  discovering = false,
+  discoveryError = false,
+  onDiscover,
 }: {
   upstream: ManagedUpstream;
   csrfToken: string;
   plugins: readonly Readonly<{ id: string; version: string }>[];
   onSaved(upstream: ManagedUpstream): void;
   onCancel(): void;
+  catalog?: ToolCatalogView | undefined;
+  discovering?: boolean;
+  discoveryError?: boolean;
+  onDiscover?(): void;
 }) {
   const { t } = useI18n();
   const [alias, setAlias] = useState(upstream.alias);
+  const [defaultRules, setDefaultRules] = useState<UpstreamDefaultRule[]>(upstream.defaultRules ?? []);
   const [displayName, setDisplayName] = useState(upstream.displayName ?? '');
   const [description, setDescription] = useState(upstream.description ?? '');
   const [metadata, setMetadata] = useState<UpstreamMetadataRow[]>(() =>
@@ -85,6 +99,7 @@ export function UpstreamEditForm({
           body: JSON.stringify({
             version: upstream.version,
             alias,
+            defaultRules,
             displayName: displayName.trim() === '' ? null : displayName,
             description: description.trim() === '' ? null : description,
             metadata: metadataRecord(metadata),
@@ -160,6 +175,8 @@ export function UpstreamEditForm({
           />
         </label>
         <UpstreamMetadataEditor rows={metadata} onChange={setMetadata} />
+        <UpstreamRulesEditor value={defaultRules} onChange={setDefaultRules} alias={alias} displayName={displayName}
+          catalog={catalog} busy={busy} refreshing={discovering} discoveryError={discoveryError} {...(onDiscover ? { onDiscover } : {})} />
         {!isStdio && <label className="field field-wide">
           <span>{t('upstreams.replaceCredential')}</span>
           <input
@@ -241,6 +258,7 @@ export function UpstreamDeleteConfirmation({
       <dl>
         <div><dt>{t('upstreams.affectedPolicies')}</dt><dd>{formatNumber(impact.policies)}</dd></div>
         <div><dt>{t('upstreams.affectedProfileRules')}</dt><dd>{formatNumber(impact.profileRules)}</dd></div>
+        {impact.profileBindings !== undefined && <div><dt>{t('upstreams.affectedProfileBindings')}</dt><dd>{formatNumber(impact.profileBindings)}</dd></div>}
         <div><dt>{t('upstreams.affectedGrants')}</dt><dd>{formatNumber(impact.grants)}</dd></div>
       </dl>
       {error === true && (
