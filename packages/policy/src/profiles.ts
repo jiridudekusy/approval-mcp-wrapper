@@ -12,6 +12,7 @@ import type {
 import {
   DEFAULT_APPROVAL_TIMEOUT_SECONDS,
   DEFAULT_TOOL_CALL_TIMEOUT_SECONDS,
+  resolveProfileUpstreamMode,
 } from '@approval-mcp/contracts';
 
 const outcomePriority: Record<PolicyOutcome, number> = {
@@ -42,9 +43,12 @@ export function countEffectiveProfileRules(input: {
   const bindings = input.upstreamBindings.filter((value) => value.profileId === input.profileId);
   const custom = input.rules.filter((rule) => rule.profileId === input.profileId && rule.enabled &&
     !bindings.some((binding) => binding.upstreamId === rule.upstreamId && binding.mode !== 'custom')).length;
-  return custom + bindings.filter((binding) => binding.mode === 'inherit').reduce((count, binding) =>
-    count + (input.upstreams.find((upstream) => upstream.id === binding.upstreamId)?.defaultRules ?? [])
-      .filter((rule) => rule.enabled).length, 0);
+  return custom + input.upstreams.reduce((count, upstream) => {
+    const binding = bindings.find((value) => value.upstreamId === upstream.id);
+    const hasCustomRules = input.rules.some((rule) => rule.profileId === input.profileId && rule.upstreamId === upstream.id);
+    return count + (resolveProfileUpstreamMode(binding?.mode, hasCustomRules) === 'inherit'
+      ? (upstream.defaultRules ?? []).filter((rule) => rule.enabled).length : 0);
+  }, 0);
 }
 
 export function resolveToolCallTimeoutSeconds(input: {
@@ -93,9 +97,11 @@ export function resolveProfileRules(input: {
   const selected: ProfileRule[] = [];
   for (const profileId of activeProfileIds) {
     const binding = input.upstreamBindings?.find((value) => value.profileId === profileId && value.upstreamId === input.upstreamId);
-    if (binding?.mode === 'disabled') continue;
+    const mode = resolveProfileUpstreamMode(binding?.mode,
+      input.rules.some((rule) => rule.profileId === profileId && rule.upstreamId === input.upstreamId));
+    if (mode === 'disabled') continue;
     const upstream = input.upstreams?.find((value) => value.id === input.upstreamId);
-    const source: readonly ProfileRule[] = binding?.mode === 'inherit'
+    const source: readonly ProfileRule[] = mode === 'inherit'
       ? (upstream?.defaultRules ?? []).map((rule, index) => ({
           ...rule, id: `upstream-default:${profileId}:${input.upstreamId}:${index}` as ProfileRuleId,
           profileId, upstreamId: input.upstreamId, schemaVersion: 1,

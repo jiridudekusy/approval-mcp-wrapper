@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { ProfileUpstreamMode, UpstreamDefaultRule } from '@approval-mcp/contracts';
+import { resolveProfileUpstreamMode } from '@approval-mcp/contracts';
 
 import { useI18n } from '../i18n/i18n.js';
 import { Icon } from './icon.js';
@@ -10,8 +11,9 @@ export type { RuleOutcome } from './tool-rule-controls.js';
 export interface ProfileRuleView { id: string; profileId: string; upstreamId: string; toolName?: string; outcome: RuleOutcome; enabled?: boolean; predicates?: UpstreamDefaultRule['predicates'] }
 export interface ProfileUpstreamView { id: string; alias: string; displayName?: string; defaultRules?: readonly UpstreamDefaultRule[] }
 export function profileUpstreamMode(upstreamId: string, rules: readonly ProfileRuleView[], modes: Readonly<Record<string, ProfileUpstreamMode>>) {
-  return (Object.hasOwn(modes, upstreamId) ? modes[upstreamId] : undefined) ??
-    (rules.some((rule) => rule.upstreamId === upstreamId) ? 'custom' : 'disabled');
+  if (upstreamId === 'approval-mcp-self') return 'custom';
+  return resolveProfileUpstreamMode(Object.hasOwn(modes, upstreamId) ? modes[upstreamId] : undefined,
+    rules.some((rule) => rule.upstreamId === upstreamId));
 }
 export function profileToolOutcome(upstream: Pick<ProfileUpstreamView, 'id' | 'defaultRules'>, rules: readonly ProfileRuleView[], mode: ProfileUpstreamMode, toolName: string) {
   if (mode === 'disabled') return undefined;

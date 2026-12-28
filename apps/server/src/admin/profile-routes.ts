@@ -20,6 +20,7 @@ import {
   MAX_TOOL_CALL_TIMEOUT_SECONDS,
   MIN_APPROVAL_TIMEOUT_SECONDS,
   MIN_TOOL_CALL_TIMEOUT_SECONDS,
+  resolveProfileUpstreamMode,
 } from '@approval-mcp/contracts';
 import type { ConfigStateStore, StateEvent, StateOperation } from '@approval-mcp/state-store';
 import { countEffectiveProfileRules } from '@approval-mcp/policy';
@@ -198,6 +199,27 @@ export async function registerProfileRoutes(
   const customRulesAllowed = (profileId: string, upstreamId: string) => options.state.read((state) =>
     !(Object.values(state.profileUpstreams) as unknown as ProfileUpstream[]).some((binding) =>
       binding.profileId === profileId && binding.upstreamId === upstreamId && binding.mode !== 'custom'));
+  // Persist customization even if its last rule is removed. An empty custom
+  // set must never silently become inherited access.
+  const mutateCustomRules = async (profileId: string, upstreamId: string, operations: StateOperation[]): Promise<boolean> => {
+    const saved = await options.state.transact((state) => {
+      const current = (Object.values(state.profileUpstreams) as unknown as ProfileUpstream[])
+        .find((binding) => binding.profileId === profileId && binding.upstreamId === upstreamId);
+      if (!Object.hasOwn(state.profiles, profileId) ||
+        (upstreamId !== SELF_UPSTREAM_ID && !Object.hasOwn(state.upstreams, upstreamId)) ||
+        (current !== undefined && current.mode !== 'custom')) return { result: false };
+      const modeOperations: StateOperation[] = [];
+      if (upstreamId !== SELF_UPSTREAM_ID && current === undefined) {
+        const now = new Date().toISOString();
+        const bindingId = randomUUID();
+        modeOperations.push(upsert('profileUpstreams', bindingId, { id: bindingId, profileId, upstreamId,
+          mode: 'custom', customRulesInitialized: true, schemaVersion: 1, version: 1, createdAt: now, updatedAt: now }));
+      }
+      return { result: true, event: { type: 'records.batch' as const, operations: [...operations, ...modeOperations] } };
+    });
+    if (saved) options.onVisibilityChanged?.();
+    return saved;
+  };
   app.get('/api/admin/self/tools', async (request, reply) => {
     if (!await authorizeAdmin(request, reply, options.sessions, false)) return;
     return {
@@ -227,8 +249,12 @@ export async function registerProfileRoutes(
       (Object.values(state.profiles) as unknown as Profile[])
         .map((profile) => ({
           ...profile,
-          upstreamModes: Object.fromEntries((Object.values(state.profileUpstreams) as unknown as ProfileUpstream[])
-            .filter((binding) => binding.profileId === profile.id).map((binding) => [binding.upstreamId, binding.mode])),
+          upstreamModes: Object.fromEntries((Object.values(state.upstreams) as unknown as Upstream[]).map((upstream) => [
+            upstream.id, resolveProfileUpstreamMode((Object.values(state.profileUpstreams) as unknown as ProfileUpstream[])
+              .find((binding) => binding.profileId === profile.id && binding.upstreamId === upstream.id)?.mode,
+            (Object.values(state.profileRules) as unknown as ProfileRule[])
+              .some((rule) => rule.profileId === profile.id && rule.upstreamId === upstream.id)),
+          ])),
           upstreamModeVersions: Object.fromEntries((Object.values(state.profileUpstreams) as unknown as ProfileUpstream[])
             .filter((binding) => binding.profileId === profile.id).map((binding) => [binding.upstreamId, binding.version])),
           ruleCount: countEffectiveProfileRules({ profileId: profile.id,
@@ -443,7 +469,7 @@ export async function registerProfileRoutes(
       operations.push(upsert('profileRules', rule.id, rule));
     }
     if (operations.length > 0) {
-      await mutate({ type: 'records.batch', operations });
+      if (!await mutateCustomRules(id, body.upstreamId, operations)) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'The profile or upstream rule source has changed', requestId: request.id } });
     }
     return { updated: operations.length };
     });
@@ -483,7 +509,7 @@ export async function registerProfileRoutes(
       updatedAt: now,
       version: (existing?.version ?? 0) + 1,
     };
-    await mutate(upsert('profileRules', rule.id, rule));
+    if (!await mutateCustomRules(id, body.upstreamId, [upsert('profileRules', rule.id, rule)])) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'The profile or upstream rule source has changed', requestId: request.id } });
     return rule;
     });
   });
@@ -494,7 +520,9 @@ export async function registerProfileRoutes(
     if (options.state.read((state) => state.profileRules[id]) === undefined) return reply.code(404).send({ error: { code: 'profile_rule.not_found', message: 'Profile rule not found', requestId: request.id } });
     const rule = options.state.read((state) => state.profileRules[id]) as unknown as ProfileRule;
     if (!customRulesAllowed(rule.profileId, rule.upstreamId)) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'Switch this upstream to custom rules first', requestId: request.id } });
-    await mutate({ type: 'record.deleted', collection: 'profileRules', id });
+    if (!await mutateCustomRules(rule.profileId, rule.upstreamId, [
+      { type: 'record.deleted', collection: 'profileRules', id },
+    ])) return reply.code(409).send({ error: { code: 'profile.custom_rules_required', message: 'The profile or upstream rule source has changed', requestId: request.id } });
     return reply.code(204).send();
   });
 

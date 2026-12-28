@@ -7,8 +7,10 @@ import type {
   UpstreamId,
   UpstreamDefaultRule,
   Profile,
+  ProfileRule,
   ProfileUpstream,
 } from '@approval-mcp/contracts';
+import { resolveProfileUpstreamMode } from '@approval-mcp/contracts';
 import { z } from 'zod';
 import type { ConfigState, ConfigStateStore, StateOperation } from '@approval-mcp/state-store';
 import type { CredentialVault, UpstreamCredentials } from '@approval-mcp/upstream';
@@ -333,6 +335,7 @@ export class SetupService {
       upstreams: new Map(upstreamsOf(state).map((upstream) => [upstream.id as string, upstream])),
       bindings: Object.values(state.profileUpstreams) as unknown as ProfileUpstream[],
       profiles: Object.values(state.profiles) as unknown as Profile[],
+      rules: Object.values(state.profileRules) as unknown as ProfileRule[],
     }));
     return {
       id: request.id,
@@ -345,8 +348,10 @@ export class SetupService {
         const previousUrl = item.changes.includes('url') && item.upstreamId !== undefined
           ? stored.upstreams.get(item.upstreamId)?.url
           : undefined;
-        const inheritingIds = new Set(stored.bindings.filter((binding) => binding.upstreamId === item.upstreamId && binding.mode === 'inherit').map((binding) => binding.profileId));
-        const inheritingProfiles = stored.profiles.filter((profile) => inheritingIds.has(profile.id)).map(({ id, name }) => ({ id, name }));
+        const inheritingProfiles = stored.profiles.filter((profile) => resolveProfileUpstreamMode(
+          stored.bindings.find((binding) => binding.profileId === profile.id && binding.upstreamId === item.upstreamId)?.mode,
+          stored.rules.some((rule) => rule.profileId === profile.id && rule.upstreamId === item.upstreamId),
+        ) === 'inherit').map(({ id, name }) => ({ id, name }));
         return { ...item, inheritingProfiles, ...(previousUrl === undefined ? {} : { previousUrl }) };
       }),
     };

@@ -37,7 +37,7 @@ export interface Upstream extends VersionedRecord {
   displayName?: string;
   description?: string;
   metadata?: Record<string, string>;
-  /** Shared defaults, applied only by profiles explicitly inheriting this upstream. */
+  /** Shared defaults; profiles inherit unless customized or explicitly disabled. */
   defaultRules?: UpstreamDefaultRule[];
   /** Missing transport on older records means HTTP. URL is empty for stdio. */
   transport?: 'http' | 'stdio';
@@ -92,7 +92,12 @@ export const DEFAULT_UPSTREAM_RULES: readonly UpstreamDefaultRule[] = [
 
 export type ProfileUpstreamMode = 'inherit' | 'custom' | 'disabled';
 
-/** Absence preserves legacy profile rules; it never opts a profile into defaults. */
+/** Explicit modes win; existing custom rules stay independent, otherwise inherit. */
+export function resolveProfileUpstreamMode(mode: ProfileUpstreamMode | undefined, hasCustomRules: boolean): ProfileUpstreamMode {
+  return mode ?? (hasCustomRules ? 'custom' : 'inherit');
+}
+
+/** Absence preserves legacy custom rules, or inherits defaults when none exist. */
 export interface ProfileUpstream extends VersionedRecord {
   profileId: ProfileId;
   upstreamId: UpstreamId;

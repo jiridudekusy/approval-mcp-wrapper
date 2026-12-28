@@ -181,8 +181,9 @@ actions depend on the device and browser.
 ## Declarative upstream setup
 
 Setup also supports **stdio MCP servers and encrypted configuration files**.
-Upstreams can define **shared default rules**, which profiles explicitly inherit
-or customize independently. See [upstream defaults and profile inheritance](docs/operations/upstream-default-rules.md).
+Upstreams define **shared default rules**, which profiles inherit by default,
+including newly added upstreams. Existing custom rules and explicit **Do not
+use** selections take precedence. See [upstream defaults and profile inheritance](docs/operations/upstream-default-rules.md).
 The declaration references operator environment variables or file paths supplied
 through environment variables; missing secrets are collected in the approval UI.
 See [encrypted files and the Kubernetes setup example](docs/operations/stdio-upstreams.md#declarative-setup-with-files).

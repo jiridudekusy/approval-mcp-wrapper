@@ -1,7 +1,9 @@
 # Upstream defaults and profile inheritance
 
-Each upstream owns its `defaultRules`. Profiles explicitly choose how to use
-that upstream in **Access → Profiles → Rules for upstream**:
+Each upstream owns its `defaultRules`. Profiles **inherit by default**, including
+new profiles and newly added upstreams. Existing custom rules remain custom;
+an explicit **Do not use** selection remains disabled. Choose a different mode
+in **Access → Profiles → Rules for upstream**:
 
 - **Do not use:** no access through this profile. Previous custom rules remain
   stored but inactive. Another assigned profile may still grant access.
@@ -89,17 +91,24 @@ idempotent. If the operator changed the requested rules, rerunning the original
 JSON may propose those original rules again; update the workspace JSON if the
 operator's edits should become the desired configuration for future runs.
 
-Setup configures the upstream's defaults, not profile membership. Select
-**Inherit upstream defaults** in the intended profile afterwards. Creating an
-upstream never silently exposes it to existing profiles or agents.
+Setup configures the upstream's defaults. Profiles without custom rules or an
+explicit mode automatically inherit them, including for a newly created
+upstream. The review lists affected inheriting profiles before approval.
+An inherited `allow` rule makes the tool callable without approval; the default
+for a new upstream remains `require_approval`, not `allow`. Choose **Do not use**
+in a profile to exclude an upstream from it.
 
 ## Administration and compatibility
 
 Edit shared defaults in **Upstreams → Add/Edit → Upstream default rules**.
-Existing profile rules remain custom after upgrade; no rules are inferred or
-relaxed from tool names or annotations. Older upstreams without defaults behave
-as an empty default set. Existing encrypted storage and keys are retained;
-the new profile bindings collection is initialized empty when loading old state.
+Existing profile rules remain custom after upgrade, including disabled custom
+rules. Explicit `custom` and `disabled` bindings retain their behavior. A profile
+with neither rules nor an explicit binding now inherits the upstream's current
+defaults instead of hiding it. This applies to existing configurations too:
+review upstream defaults before upgrading if previously unassigned upstreams
+must stay unavailable. Select **Do not use** explicitly for those combinations.
+Older upstreams without defaults behave as an empty default set. Existing
+encrypted storage and keys are retained; no storage migration is required.
 
 The internal Approval MCP tools keep their existing profile configuration;
 upstream-default inheritance applies to connected upstream servers only.
@@ -108,13 +117,18 @@ Authenticated admin APIs:
 
 - `POST /api/admin/upstreams` and `PUT /api/admin/upstreams/:id` accept
   `defaultRules`; updates retain the existing upstream version check.
-- `GET /api/admin/profiles` returns `upstreamModes` and
-  `upstreamModeVersions` keyed by upstream ID, along with effective rule counts.
+- `GET /api/admin/profiles` returns effective `upstreamModes` for all connected
+  upstreams and `upstreamModeVersions` for stored bindings, along with effective
+  rule counts. A missing binding version means version `0`, even when the
+  effective mode is `inherit`.
 - `PUT /api/admin/profiles/:id/upstreams/:upstreamId` accepts
   `{ "mode": "inherit", "version": 0 }` for a new binding. Use its current
   binding version for later changes. Modes are `inherit`, `custom`, `disabled`.
-- Custom-rule writes require custom mode (legacy rules without a binding still
-  work). Switching to inheritance does not delete custom rules.
+- Explicit inheritance or disabled modes reject custom-rule writes until
+  switched to custom. Direct custom-rule writes without a stored binding remain
+  supported and persist custom mode atomically. Removing the last custom rule
+  retains an intentionally empty custom set instead of restoring inheritance.
+  Switching to inheritance does not delete custom rules.
 - `PUT /api/setup/requests/:id/rules` accepts the current `planDigest` and
   `changes: [{ alias, defaultRules }]` and returns the revised admin review.
   This admin-only, CSRF-protected endpoint edits a pending proposal, not stored
@@ -133,5 +147,5 @@ precedence remains **deny → require approval → allow**. Temporary grants can
 bypass a deny or make a hidden tool available.
 
 Run `npm run test:upstream-defaults-ui` for a disposable full-runtime test with
-a real MCP client and stdio upstream, covering opt-in, live updates, independent
-customization, disabling, shared-rule editing and mobile/dark layout.
+a real MCP client and stdio upstream, covering default inheritance, live updates,
+independent customization, disabling, shared-rule editing and mobile/dark layout.

@@ -314,13 +314,25 @@ describe('declarative upstream setup API', () => {
     await f.store.mutate({ type: 'records.batch', operations: [
       { type: 'record.upserted', collection: 'profiles', id: 'inherited', value: { id: 'inherited', name: 'Inherited profile' } },
       { type: 'record.upserted', collection: 'profiles', id: 'custom', value: { id: 'custom', name: 'Own profile' } },
+      { type: 'record.upserted', collection: 'profiles', id: 'implicit', value: { id: 'implicit', name: 'Default inheritance' } },
+      { type: 'record.upserted', collection: 'profiles', id: 'disabled', value: { id: 'disabled', name: 'Disabled profile' } },
+      { type: 'record.upserted', collection: 'profiles', id: 'legacy', value: { id: 'legacy', name: 'Legacy own rules' } },
       { type: 'record.upserted', collection: 'profileUpstreams', id: 'binding-1', value: { profileId: 'inherited', upstreamId: 'existing', mode: 'inherit' } },
       { type: 'record.upserted', collection: 'profileUpstreams', id: 'binding-2', value: { profileId: 'custom', upstreamId: 'existing', mode: 'custom' } },
+      { type: 'record.upserted', collection: 'profileUpstreams', id: 'binding-3', value: { profileId: 'disabled', upstreamId: 'existing', mode: 'disabled' } },
+      { type: 'record.upserted', collection: 'profileRules', id: 'legacy-rule', value: { profileId: 'legacy', upstreamId: 'existing', outcome: 'deny', enabled: false } },
     ] });
     const submitted = await submit(f, [{ ...jira, defaultRules: [] }]);
     const id = submitted.json().requestId;
     const proposal = (await view(f, id)).json();
-    expect(proposal.items[0]).toMatchObject({ previousDefaultRules: baseline, inheritingProfiles: [{ id: 'inherited', name: 'Inherited profile' }] });
+    expect(proposal.items[0]).toMatchObject({ previousDefaultRules: baseline, inheritingProfiles: [
+      { id: 'inherited', name: 'Inherited profile' }, { id: 'implicit', name: 'Default inheritance' },
+    ] });
+    const newRequest = await submit(f, [{ ...jira, alias: 'new_jira', url: 'https://new.example.test/mcp' }]);
+    const newProposal = (await view(f, newRequest.json().requestId)).json();
+    expect(newProposal.items[0].action).toBe('create');
+    expect(newProposal.items[0].inheritingProfiles.map((profile: { id: string }) => profile.id))
+      .toEqual(['inherited', 'custom', 'implicit', 'disabled', 'legacy']);
     for (const response of [submitted, await status(f, id)]) {
       expect(response.body).not.toContain('previousDefaultRules');
       expect(response.body).not.toContain('Inherited profile');

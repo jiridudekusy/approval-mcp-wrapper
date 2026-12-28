@@ -9,8 +9,12 @@ describe('profile tool matrix', () => {
   it('distinguishes live defaults, independent customizations, and unused connections', () => {
     const upstream = { id: 'mail', defaultRules: [{ outcome: 'require_approval' as const, predicates: [], enabled: true }] };
     const rules = [{ id: 'custom', profileId: 'p', upstreamId: 'mail', outcome: 'allow' as const }];
-    expect(profileUpstreamMode('mail', [], {})).toBe('disabled');
+    expect(profileUpstreamMode('mail', [], {})).toBe('inherit');
     expect(profileUpstreamMode('mail', rules, {})).toBe('custom');
+    expect(profileUpstreamMode('mail', rules.map((rule) => ({ ...rule, enabled: false })), {})).toBe('custom');
+    expect(profileUpstreamMode('mail', [], { mail: 'custom' })).toBe('custom');
+    expect(profileUpstreamMode('mail', rules, { mail: 'disabled' })).toBe('disabled');
+    expect(profileUpstreamMode('approval-mcp-self', [], {})).toBe('custom');
     expect(profileToolOutcome(upstream, rules, 'inherit', 'read')).toBe('require_approval');
     expect(profileToolOutcome(upstream, rules, 'custom', 'read')).toBe('allow');
     expect(profileToolOutcome(upstream, rules, 'disabled', 'read')).toBeUndefined();

@@ -40,8 +40,8 @@ try {
   client = new Client({ name: 'defaults-test', version: '1' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token.plaintext}` } } }));
   const visible = async () => (await client.listTools()).tools.some((tool) => tool.name === 'fixture__echo');
-  assert.equal(await visible(), false, 'Creating an upstream must not grant access');
-  console.log('Default rules: real runtime and MCP client connected; upstream hidden before opt-in');
+  assert.equal(await visible(), true, 'Profiles must inherit a new upstream by default');
+  console.log('Default rules: real runtime and MCP client connected; new upstream inherited automatically');
   browser = await chromium.launch({ headless: true, ...(process.env.DEMO_CHROMIUM_EXECUTABLE ? { executablePath: process.env.DEMO_CHROMIUM_EXECUTABLE } : {}) });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
   // buildRuntime is normally behind the storage HTTP boundary; its state here
@@ -60,7 +60,8 @@ try {
   };
   await openProfiles();
   const source = () => page.getByRole('combobox', { name: 'Rules for upstream: Shared rules fixture', exact: true });
-  await expect(source()).toHaveValue('disabled');
+  await expect(source()).toHaveValue('inherit');
+  await expect(page.getByText('This profile has no effective rules.', { exact: false })).toHaveCount(0);
   const choose = async (mode) => {
     const saved = page.waitForResponse((response) => response.url().endsWith(`/upstreams/${upstream.id}`) && response.request().method() === 'PUT');
     await source().selectOption(mode);
@@ -68,8 +69,10 @@ try {
     await expect(source()).toHaveValue(mode);
     await expect(source()).toBeEnabled();
   };
+  await choose('disabled');
+  assert.equal(await visible(), false, 'An explicit disabled mode overrides automatic inheritance');
   await choose('inherit');
-  console.log('Default rules: profile opted into inheritance');
+  console.log('Default rules: explicit disabling and returning to inheritance verified');
   assert.equal(await visible(), true);
   const inspected = await client.callTool({ name: 'approval_mcp__inspect_tool', arguments: { toolName: 'fixture__echo', arguments: {} } });
   assert.equal(inspected.structuredContent.approvalRequired, true);
@@ -149,7 +152,7 @@ try {
   assert.equal(savedRules.find((rule) => rule.toolName === undefined).outcome, 'require_approval');
   assert.equal(await visible(), true, 'Editing shared defaults must not change custom profile access');
   assert.deepEqual(errors, []);
-  console.log(`Upstream defaults verified: real runtime/MCP calls, opt-in, live inheritance, independent customization, disabling, shared-rule editor and mobile/dark layout. Screenshots: ${output}`);
+  console.log(`Upstream defaults verified: real runtime/MCP calls, default inheritance, live updates, independent customization, disabling, shared-rule editor and mobile/dark layout. Screenshots: ${output}`);
 } catch (error) {
   if (page && !page.isClosed()) {
     await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => {});
