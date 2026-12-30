@@ -4,6 +4,10 @@ An approval gateway between AI agents and your MCP servers. Decide which
 tools an agent can use directly, which require human approval, and which are
 blocked. Review decisions, active permissions, and call history in the web app.
 
+Stable release: **[v1.0.0](https://github.com/jiridudekusy/approval-mcp-wrapper/releases/tag/v1.0.0)**.
+See the [release notes and upgrade guidance](docs/releases/v1.0.0.md), especially
+the default upstream-rule inheritance behavior when upgrading from a beta.
+
 ```text
 MCP client → Approval MCP → your MCP servers
                   ↕
@@ -95,10 +99,12 @@ manifests are downloaded from `raw.githubusercontent.com`. Later restarts use
 the local cache without GitHub requests. A fresh server starts with no plugins.
 Pending calls are interrupted by a restart.
 
-After a successful CI pipeline, the image is also published as
-`ghcr.io/jiridudekusy/approval-mcp-wrapper:latest` for `linux/amd64` and
-`linux/arm64`. The registry image may not include unpublished local commits;
-the build above uses your current checkout.
+The stable image is `ghcr.io/jiridudekusy/approval-mcp-wrapper:1.0.0`, available
+for `linux/amd64` and `linux/arm64`. Pin a release tag or image digest for
+repeatable deployments. After a successful default-branch CI pipeline, the
+image is also published as `:latest`; that tag tracks `main`, not just stable
+releases. The registry image may not include unpublished local commits; the
+build above uses your current checkout.
 
 ## Initial setup
 
