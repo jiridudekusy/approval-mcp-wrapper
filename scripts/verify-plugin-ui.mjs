@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import fastifyStatic from '@fastify/static';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { PluginRegistry } from '@approval-mcp/plugin-sdk';
 import { createConfigStateStore } from '@approval-mcp/state-store';
 import { StateStoreTokenRepository, TokenService } from '@approval-mcp/gateway';
@@ -27,6 +27,7 @@ const host = {
 const manager = new PluginManager({ directory: join(directory, 'plugins'), state, registry, host, fetch: createFixtureFetch() });
 let browser;
 let app;
+let releasePluginList = () => {};
 try {
   await manager.restore();
   assert.equal(manager.list().length, 0);
@@ -71,9 +72,18 @@ try {
   page.setDefaultTimeout(15_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // The page heading renders before the asynchronous plugin list. Hold that
+  // request until the heading is visible so this race is exercised every run.
+  const pluginListReady = new Promise((resolve) => { releasePluginList = resolve; });
+  await page.route(`${origin}/api/admin/plugins/sources`, async (route) => {
+    await pluginListReady;
+    await route.continue();
+  });
   await page.goto(`${origin}/plugins`);
   await page.getByRole('heading', { name: 'Presentation plugins', exact: true }).waitFor();
-  assert.equal(await page.locator('.managed-plugin-card').count(), 6);
+  assert.equal(await page.locator('.managed-plugin-card').count(), 0, 'Fixture must exercise delayed plugin loading');
+  releasePluginList();
+  await expect(page.locator('.managed-plugin-card')).toHaveCount(6);
   assert.match(await page.getByRole('link', { name: /approval-mcp-plugin-your-mail-mcp/ }).getAttribute('href'), /plugin-your-mail-mcp$/);
   const geo = page.locator('.managed-plugin-card').filter({ has: page.getByRole('heading', { name: 'Geo / Dawarich', exact: true }) });
   const action = async (label) => {
@@ -107,7 +117,7 @@ try {
   assert.equal((await installed).status(), 201);
   await geo.getByText('Enabled', { exact: true }).waitFor();
   await page.reload();
-  await page.locator('.managed-plugin-card').first().waitFor();
+  await expect(page.locator('.managed-plugin-card')).toHaveCount(6);
   await page.screenshot({ path: join(output, 'plugins-desktop.png'), fullPage: true });
   await page.getByRole('button', { name: 'Dark theme', exact: true }).first().click();
   await page.screenshot({ path: join(output, 'plugins-dark.png'), fullPage: true });
@@ -125,6 +135,7 @@ try {
   await restarted.close();
   console.log(`Plugin UI verified: six real repositories, actions, offline restart, desktop/mobile/English/Czech. Screenshots: ${output}`);
 } finally {
+  releasePluginList();
   await browser?.close();
   await manager.close();
   await app?.close();
